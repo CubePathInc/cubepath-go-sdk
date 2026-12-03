@@ -272,6 +272,25 @@ func TestEndpointRoutes(t *testing.T) {
 			_, err := c.CDN.GetMetrics(ctx, "z1", CDNMetricTopCountries, &CDNMetricsParams{Minutes: 30, Limit: 5, StatusRange: "5xx", PathPrefix: "/api"})
 			return err
 		}, "GET", "/cdn/zones/z1/metrics/top-countries", "limit=5&minutes=30&path_prefix=%2Fapi&status_range=5xx", nil},
+		{"cdn cache limits", 200, `{}`, func(c *Client) error { _, err := c.CDN.GetCacheLimits(ctx, "z1"); return err },
+			"GET", "/cdn/zones/z1/cache-limits", "", nil},
+		{"cdn security analytics", 200, `{"data":[]}`, func(c *Client) error {
+			_, err := c.CDN.SecurityAnalytics(ctx, "z1", CDNSecurityByJa4, &CDNSecurityAnalyticsParams{Minutes: 60, Action: CDNSecurityActionMonitored, Limit: 10})
+			return err
+		}, "GET", "/cdn/zones/z1/security-analytics", "action=monitored&by=ja4&limit=10&minutes=60", nil},
+		{"cdn security timeline", 200, `[]`, func(c *Client) error {
+			_, err := c.CDN.SecurityTimeline(ctx, "z1", &CDNSecurityTimelineParams{Minutes: 60, BucketSeconds: 300})
+			return err
+		}, "GET", "/cdn/zones/z1/security-analytics/timeline", "bucket=300&minutes=60", nil},
+		{"cdn top ja4", 200, `{"data":[]}`, func(c *Client) error {
+			_, err := c.CDN.TopJa4(ctx, "z1", &CDNMetricsParams{Minutes: 30, Limit: 5})
+			return err
+		}, "GET", "/cdn/zones/z1/metrics/top-ja4", "limit=5&minutes=30", nil},
+		{"cdn update bot protection and security", 200, `{}`, func(c *Client) error {
+			mode, lvl := "challenge", "medium"
+			_, err := c.CDN.UpdateZone(ctx, "z1", &UpdateCDNZoneRequest{BotProtection: &CDNBotProtectionUpdate{Mode: &mode}, Security: &CDNSecurityUpdate{Level: &lvl}})
+			return err
+		}, "PATCH", "/cdn/zones/z1", "", map[string]interface{}{"bot_protection": map[string]interface{}{"mode": "challenge"}, "security": map[string]interface{}{"level": "medium"}}},
 
 		// DNS
 		{"dns regions", 200, `[]`, func(c *Client) error { _, err := c.DNS.ListRegions(ctx); return err },

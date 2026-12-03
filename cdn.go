@@ -48,6 +48,21 @@ type CDNService interface {
 	RequestSSL(ctx context.Context, zoneUUID string) error
 	MoveZoneToProject(ctx context.Context, zoneUUID string, projectID int) error
 
+	// Cache limits
+	// GetCacheLimits returns the limits that apply to the cache of a zone and how much of them is
+	// used. The CubePath team sets the limits: a null (nil) value means no limit.
+	GetCacheLimits(ctx context.Context, zoneUUID string) (*CDNCacheLimits, error)
+
+	// Security analytics
+	// SecurityAnalytics ranks the security events of the zone by one dimension (the CDNSecurityBy
+	// constants). params may be nil.
+	SecurityAnalytics(ctx context.Context, zoneUUID string, by string, params *CDNSecurityAnalyticsParams) (*CDNSecurityTopResponse, error)
+	// SecurityTimeline returns the security events of the zone over time.
+	SecurityTimeline(ctx context.Context, zoneUUID string, params *CDNSecurityTimelineParams) ([]CDNSecurityTimelinePoint, error)
+	// TopJa4 returns the most frequent JA4 TLS fingerprints of the zone (needs the
+	// cdn_visitors:view permission).
+	TopJa4(ctx context.Context, zoneUUID string, params *CDNMetricsParams) (*CDNTopJa4Response, error)
+
 	// Cache purge
 	// PurgeCache queues a purge on every edge location. Set Everything, or list up to 100
 	// Paths (a path ending in * purges the prefix). An identical purge that has not started yet
@@ -78,6 +93,61 @@ const (
 	CDNMetricBlocked        = "blocked"
 	CDNMetricPOPs           = "pops"
 	CDNMetricFileExtensions = "file-extensions"
+	CDNMetricTopJa4         = "top-ja4"
+)
+
+// Values of the action of a firewall rule (action_config.action of the firewall_ip,
+// firewall_country, firewall_asn and firewall_ua rule types). A rule without action blocks.
+// CDNFirewallActionAllow is not valid for firewall_ua.
+const (
+	CDNFirewallActionBlock     = "block"
+	CDNFirewallActionChallenge = "challenge"
+	CDNFirewallActionAllow     = "allow"
+)
+
+// Protections a bypass rule can skip (action_config.skip of a bypass rule). CDNBypassSkipBotProtection
+// and CDNBypassSkipReputation are the skips of the bot protection and of the security level.
+const (
+	CDNBypassSkipBotProtection = "bot_protection"
+	CDNBypassSkipReputation    = "reputation"
+)
+
+// Values of the by parameter of SecurityAnalytics. ip, user_agent and ja4 need the
+// cdn_visitors:view permission.
+const (
+	CDNSecurityByReason    = "reason"
+	CDNSecurityByRule      = "rule"
+	CDNSecurityByIP        = "ip"
+	CDNSecurityByASN       = "asn"
+	CDNSecurityByCountry   = "country"
+	CDNSecurityByPath      = "path"
+	CDNSecurityByUserAgent = "user_agent"
+	CDNSecurityByPOP       = "pop"
+	CDNSecurityByJa4       = "ja4"
+)
+
+// Values of the action filter of the security analytics.
+const (
+	CDNSecurityActionBlocked     = "blocked"
+	CDNSecurityActionChallenged  = "challenged"
+	CDNSecurityActionRateLimited = "rate_limited"
+	CDNSecurityActionMonitored   = "monitored"
+)
+
+// Values of the action of a rate_limit rule (action_config.action) and of its by key.
+const (
+	CDNRateLimitActionBlock     = "block"
+	CDNRateLimitActionChallenge = "challenge"
+
+	CDNRateLimitByIP      = "ip"
+	CDNRateLimitByIPPath  = "ip_path"
+	CDNRateLimitByNet     = "net"
+	CDNRateLimitByASN     = "asn"
+	CDNRateLimitByCountry = "country"
+	CDNRateLimitByJa4     = "ja4"
+	CDNRateLimitByHeader  = "header"
+	CDNRateLimitByCookie  = "cookie"
+	CDNRateLimitByQuery   = "query"
 )
 
 // CDNZone represents a CDN zone.
@@ -101,6 +171,155 @@ type CDNZone struct {
 	CORSAllowOrigins   *string `json:"cors_allow_origins,omitempty"`
 	CreatedAt          string  `json:"created_at"`
 	UpdatedAt          string  `json:"updated_at"`
+
+	// CacheLimits is only in the zone detail. Read only: the CubePath team sets the limits.
+	CacheLimits *CDNCacheLimits `json:"cache_limits,omitempty"`
+	// BotProtection and Security are in the zone list and detail.
+	BotProtection *CDNBotProtection `json:"bot_protection,omitempty"`
+	Security      *CDNSecurity      `json:"security,omitempty"`
+}
+
+// CDNCacheLimits are the limits of the cache of a zone, set by the CubePath team. A nil value
+// is no limit. The usage fields (Used, UsedLastHour, HeavyUsedLastHour, QuotaBytesUsed) are only
+// filled by GetCacheLimits.
+type CDNCacheLimits struct {
+	// MaxObjectBytes is the largest object stored in the cache: a larger one is served without
+	// storing it.
+	MaxObjectBytes    *int64             `json:"max_object_bytes"`
+	MinRuleTTLSeconds *int               `json:"min_rule_ttl_seconds"`
+	CacheRules        CDNCacheRulesLimit `json:"cache_rules"`
+	CacheKey          CDNCacheKeyLimit   `json:"cache_key"`
+	Stale             CDNCacheStaleLimit `json:"stale"`
+	Purge             CDNCachePurgeLimit `json:"purge"`
+	QuotaBytes        *int64             `json:"quota_bytes"`
+	QuotaBytesUsed    *int64             `json:"quota_bytes_used,omitempty"`
+	AnalyticsDays     *int               `json:"analytics_days"`
+}
+
+// CDNCacheRulesLimit is how many cache rules the zone admits (nil: no limit) and how many it has.
+type CDNCacheRulesLimit struct {
+	Max  *int `json:"max"`
+	Used *int `json:"used,omitempty"`
+}
+
+// CDNCacheKeyLimit is how much a cache key rule may use. Level is "basic", "lists" or "headers".
+type CDNCacheKeyLimit struct {
+	Level          string `json:"level"`
+	MaxQueryParams int    `json:"max_query_params"`
+	MaxVaryHeaders int    `json:"max_vary_headers"`
+}
+
+// CDNCacheStaleLimit is the longest grace and stale-if-error a cache rule may set (nil: no limit).
+type CDNCacheStaleLimit struct {
+	MaxGraceSeconds        *int `json:"max_grace_seconds"`
+	MaxStaleIfErrorSeconds *int `json:"max_stale_if_error_seconds"`
+}
+
+// CDNCachePurgeLimit is how many purges per hour the zone admits (nil: no limit); HeavyPerHour
+// counts the whole-zone and prefix purges.
+type CDNCachePurgeLimit struct {
+	PerHour           *int `json:"per_hour"`
+	HeavyPerHour      *int `json:"heavy_per_hour"`
+	UsedLastHour      *int `json:"used_last_hour,omitempty"`
+	HeavyUsedLastHour *int `json:"heavy_used_last_hour,omitempty"`
+}
+
+// CDNBotProtection is the bot protection of a zone. Mode is "off", "log", "challenge" or
+// "block"; AICrawlers is "allow" or "block". Available and LogAvailable tell whether the
+// platform lets the zone use modes other than off and the log mode.
+type CDNBotProtection struct {
+	Mode         string `json:"mode"`
+	AICrawlers   string `json:"ai_crawlers"`
+	Available    bool   `json:"available"`
+	LogAvailable bool   `json:"log_available"`
+}
+
+// CDNBotProtectionUpdate changes the bot protection of a zone. Only the keys that are set change.
+type CDNBotProtectionUpdate struct {
+	Mode       *string `json:"mode,omitempty"`
+	AICrawlers *string `json:"ai_crawlers,omitempty"`
+}
+
+// CDNSecurity is the security level of a zone: "off", "low", "medium" or "high". LevelEffective
+// is "under_attack" while the Under Attack mode is on, otherwise the same as Level (read only).
+// Lists says, by level, which reputation lists the level applies.
+type CDNSecurity struct {
+	Level          string              `json:"level"`
+	LevelEffective string              `json:"level_effective"`
+	Available      bool                `json:"available"`
+	Lists          map[string][]string `json:"lists"`
+}
+
+// CDNSecurityUpdate changes the security level of a zone. under_attack is not a level: use the
+// Under Attack settings of the zone.
+type CDNSecurityUpdate struct {
+	Level *string `json:"level,omitempty"`
+}
+
+// CDNSecurityAnalyticsParams are the optional parameters of SecurityAnalytics. Minutes is 1 to
+// 43200 (default 60), Action one of the CDNSecurityAction constants, Limit 1 to 100 (default 20).
+type CDNSecurityAnalyticsParams struct {
+	Minutes  int
+	Action   string
+	Reason   string
+	RuleUUID string
+	Limit    int
+}
+
+// CDNSecurityTimelineParams are the optional parameters of SecurityTimeline. BucketSeconds is
+// the width of each point, 60 to 86400 (default 300).
+type CDNSecurityTimelineParams struct {
+	Minutes       int
+	BucketSeconds int
+	Action        string
+	Reason        string
+	RuleUUID      string
+}
+
+// CDNSecurityTopRow is one row of the ranking of the security events.
+type CDNSecurityTopRow struct {
+	Key         string `json:"key"`
+	Label       string `json:"label"`
+	Events      int64  `json:"events"`
+	Blocked     int64  `json:"blocked"`
+	Challenged  int64  `json:"challenged"`
+	Monitored   int64  `json:"monitored"`
+	RateLimited int64  `json:"rate_limited"`
+}
+
+// CDNSecurityTopResponse is the security events of a zone ranked by one dimension.
+type CDNSecurityTopResponse struct {
+	ZoneUUID           string              `json:"zone_uuid"`
+	Domain             string              `json:"domain"`
+	PeriodMinutes      int                 `json:"period_minutes"`
+	By                 string              `json:"by"`
+	RetentionDays      int                 `json:"retention_days"`
+	VisitorDataVisible bool                `json:"visitor_data_visible"`
+	Data               []CDNSecurityTopRow `json:"data"`
+}
+
+// CDNSecurityTimelinePoint is one bucket of the security events over time.
+type CDNSecurityTimelinePoint struct {
+	TS          string `json:"ts"`
+	Blocked     int64  `json:"blocked"`
+	Challenged  int64  `json:"challenged"`
+	Monitored   int64  `json:"monitored"`
+	RateLimited int64  `json:"rate_limited"`
+}
+
+// CDNJa4Row is one JA4 TLS fingerprint of the top-ja4 report.
+type CDNJa4Row struct {
+	Ja4             string `json:"ja4"`
+	Requests        int64  `json:"requests"`
+	UserAgentSample string `json:"user_agent_sample"`
+}
+
+// CDNTopJa4Response is the most frequent JA4 fingerprints of a zone.
+type CDNTopJa4Response struct {
+	ZoneUUID      string      `json:"zone_uuid"`
+	Domain        string      `json:"domain"`
+	PeriodMinutes int         `json:"period_minutes"`
+	Data          []CDNJa4Row `json:"data"`
 }
 
 // CDNOrigin represents a CDN origin server.
@@ -264,6 +483,9 @@ type UpdateCDNZoneRequest struct {
 	TokenAuthIPBinding *bool   `json:"token_auth_ip_binding,omitempty"`
 	CORSEnabled        *bool   `json:"cors_enabled,omitempty"`
 	CORSAllowOrigins   *string `json:"cors_allow_origins,omitempty"`
+
+	BotProtection *CDNBotProtectionUpdate `json:"bot_protection,omitempty"`
+	Security      *CDNSecurityUpdate      `json:"security,omitempty"`
 }
 
 // CreateCDNOriginRequest represents a request to create a CDN origin.
@@ -534,6 +756,16 @@ func (s *cdnService) DeleteWAFRule(ctx context.Context, zoneUUID, ruleUUID strin
 // Metrics
 
 func (s *cdnService) GetMetrics(ctx context.Context, zoneUUID string, metricType string, params *CDNMetricsParams) (json.RawMessage, error) {
+	path := metricsPath(zoneUUID, metricType, params)
+
+	data, err := s.client.getRaw(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(data), nil
+}
+
+func metricsPath(zoneUUID, metricType string, params *CDNMetricsParams) string {
 	path := fmt.Sprintf("/cdn/zones/%s/metrics/%s", zoneUUID, metricType)
 
 	if params != nil {
@@ -564,12 +796,78 @@ func (s *cdnService) GetMetrics(ctx context.Context, zoneUUID string, metricType
 			path += "?" + v.Encode()
 		}
 	}
+	return path
+}
 
-	data, err := s.client.getRaw(ctx, path)
-	if err != nil {
+// TopJa4 returns the most frequent JA4 TLS fingerprints of the zone.
+func (s *cdnService) TopJa4(ctx context.Context, zoneUUID string, params *CDNMetricsParams) (*CDNTopJa4Response, error) {
+	var out CDNTopJa4Response
+	if err := s.client.get(ctx, metricsPath(zoneUUID, CDNMetricTopJa4, params), &out); err != nil {
 		return nil, err
 	}
-	return json.RawMessage(data), nil
+	return &out, nil
+}
+
+// GetCacheLimits returns the cache limits of the zone with how much of them is used.
+func (s *cdnService) GetCacheLimits(ctx context.Context, zoneUUID string) (*CDNCacheLimits, error) {
+	var out CDNCacheLimits
+	if err := s.client.get(ctx, fmt.Sprintf("/cdn/zones/%s/cache-limits", zoneUUID), &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// SecurityAnalytics ranks the security events of the zone by one dimension.
+func (s *cdnService) SecurityAnalytics(ctx context.Context, zoneUUID string, by string, params *CDNSecurityAnalyticsParams) (*CDNSecurityTopResponse, error) {
+	v := url.Values{}
+	v.Set("by", by)
+	if params != nil {
+		if params.Minutes > 0 {
+			v.Set("minutes", strconv.Itoa(params.Minutes))
+		}
+		if params.Limit > 0 {
+			v.Set("limit", strconv.Itoa(params.Limit))
+		}
+		setIfNotEmpty(v, "action", params.Action)
+		setIfNotEmpty(v, "reason", params.Reason)
+		setIfNotEmpty(v, "rule_uuid", params.RuleUUID)
+	}
+	var out CDNSecurityTopResponse
+	if err := s.client.get(ctx, fmt.Sprintf("/cdn/zones/%s/security-analytics?%s", zoneUUID, v.Encode()), &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// SecurityTimeline returns the security events of the zone over time.
+func (s *cdnService) SecurityTimeline(ctx context.Context, zoneUUID string, params *CDNSecurityTimelineParams) ([]CDNSecurityTimelinePoint, error) {
+	path := fmt.Sprintf("/cdn/zones/%s/security-analytics/timeline", zoneUUID)
+	if params != nil {
+		v := url.Values{}
+		if params.Minutes > 0 {
+			v.Set("minutes", strconv.Itoa(params.Minutes))
+		}
+		if params.BucketSeconds > 0 {
+			v.Set("bucket", strconv.Itoa(params.BucketSeconds))
+		}
+		setIfNotEmpty(v, "action", params.Action)
+		setIfNotEmpty(v, "reason", params.Reason)
+		setIfNotEmpty(v, "rule_uuid", params.RuleUUID)
+		if len(v) > 0 {
+			path += "?" + v.Encode()
+		}
+	}
+	var out []CDNSecurityTimelinePoint
+	if err := s.client.get(ctx, path, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func setIfNotEmpty(v url.Values, key, val string) {
+	if val != "" {
+		v.Set(key, val)
+	}
 }
 
 // Actions

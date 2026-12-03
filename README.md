@@ -556,6 +556,38 @@ purge, err := client.CDN.PurgeCache(ctx, zone.UUID, &cubepath.CDNPurgeRequest{
 })
 purges, err := client.CDN.ListPurges(ctx, zone.UUID) // progress per location
 
+// Cache limits: set by the CubePath team, read only for you (nil means no limit).
+// The zone detail carries them in zone.CacheLimits; GetCacheLimits adds how much you use.
+limits, err := client.CDN.GetCacheLimits(ctx, zone.UUID)
+// limits.MaxObjectBytes, limits.CacheRules.Max / .Used, limits.Purge.PerHour / .UsedLastHour ...
+
+// Bot protection and security level (zone.BotProtection and zone.Security say what the platform allows)
+mode, level := "challenge", "medium"
+zone, err = client.CDN.UpdateZone(ctx, zone.UUID, &cubepath.UpdateCDNZoneRequest{
+    BotProtection: &cubepath.CDNBotProtectionUpdate{Mode: &mode}, // off, log, challenge or block
+    Security:      &cubepath.CDNSecurityUpdate{Level: &level},    // off, low, medium or high
+})
+
+// Firewall rules take an action: block (default), challenge or allow (not for firewall_ua)
+fw, err := client.CDN.CreateWAFRule(ctx, zone.UUID, &cubepath.CreateCDNRuleRequest{
+    Name:         "challenge-hosting",
+    RuleType:     "firewall_asn",
+    Priority:     10,
+    Enabled:      true,
+    ActionConfig: json.RawMessage(`{"action": "challenge", "block_asns": [14061]}`),
+})
+// A bypass rule can skip "bot_protection" and "reputation" (cubepath.CDNBypassSkipBotProtection...).
+// Rate limits count by ip, ip_path, net, asn, country, ja4, header, cookie or query, and match_conditions
+// accept {"ja4": ["t13d1516h2_8daaf6152771_02713d6af862"]}.
+
+// Security analytics: rank the security events by reason, rule, ip, asn, country, path, user_agent, pop or ja4
+top, err := client.CDN.SecurityAnalytics(ctx, zone.UUID, cubepath.CDNSecurityByReason, &cubepath.CDNSecurityAnalyticsParams{
+    Minutes: 1440,
+    Action:  cubepath.CDNSecurityActionMonitored,
+})
+timeline, err := client.CDN.SecurityTimeline(ctx, zone.UUID, &cubepath.CDNSecurityTimelineParams{Minutes: 60})
+ja4, err := client.CDN.TopJa4(ctx, zone.UUID, &cubepath.CDNMetricsParams{Minutes: 60, Limit: 10})
+
 // Token Auth: enable it (the secret is returned once), then sign URLs
 enabled := true
 updated, err := client.CDN.UpdateZone(ctx, zone.UUID, &cubepath.UpdateCDNZoneRequest{TokenAuthEnabled: &enabled})
