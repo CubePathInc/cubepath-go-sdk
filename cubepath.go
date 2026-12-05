@@ -329,6 +329,24 @@ func (c *Client) post(ctx context.Context, path string, body, result interface{}
 	return c.handleResponse(resp, result)
 }
 
+// postOnce performs a POST request exactly once: no retry on 429 or 5xx, so the caller sees the
+// API's own error (and its Retry-After). Used for actions that must not be repeated.
+func (c *Client) postOnce(ctx context.Context, path string, body, result interface{}) error {
+	if err := c.rateLimiter.Wait(ctx); err != nil {
+		return err
+	}
+	req, err := c.newRequest(ctx, http.MethodPost, path, body)
+	if err != nil {
+		return err
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	return c.handleResponse(resp, result)
+}
+
 // put performs a PUT request.
 func (c *Client) put(ctx context.Context, path string, body, result interface{}) error {
 	resp, err := c.doRequest(ctx, http.MethodPut, path, body)

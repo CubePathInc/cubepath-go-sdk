@@ -3,8 +3,10 @@ package cubepath
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
+	"time"
 )
 
 // KubernetesService handles communication with the Kubernetes related methods of the CubePath API.
@@ -18,6 +20,19 @@ type KubernetesService interface {
 	Update(ctx context.Context, clusterUUID string, req *UpdateKubernetesClusterRequest) error
 	Delete(ctx context.Context, clusterUUID string) error
 	GetKubeconfig(ctx context.Context, clusterUUID string) (string, error)
+	// RegenerateKubeconfig issues a new client certificate for the cluster (generation N+1) and
+	// revokes the previous one within seconds. WARNING: every tool still using the old kubeconfig
+	// stops working and a security email is sent. The request is accepted (202) and runs in the
+	// background: poll Get until Credential.Regenerating is false (see WaitKubeconfigRegenerated),
+	// then download the new file with GetKubeconfig. The request is sent once, never retried.
+	// Errors: 400 cluster not active/degraded, 409 another task or a failed regeneration still
+	// being retried, 429 10-minute cooldown (APIError.RetryAfter) or rate limit.
+	RegenerateKubeconfig(ctx context.Context, clusterUUID string) (*KubeconfigRegenerateResponse, error)
+	// WaitKubeconfigRegenerated polls Get every interval (5s when zero) until the regeneration
+	// that RegenerateKubeconfig started has finished. It returns the cluster once Regenerating is
+	// false and Generation is greater than baseGeneration, and an error when Regenerating is false
+	// and Generation is still baseGeneration (the regeneration failed) or ctx ends.
+	WaitKubeconfigRegenerated(ctx context.Context, clusterUUID string, baseGeneration int, interval time.Duration) (*KubernetesCluster, error)
 	Move(ctx context.Context, clusterUUID string, projectID int) error
 	ListLoadBalancers(ctx context.Context, clusterUUID string) ([]KubernetesLB, error)
 	// SetProtection enables or disables destruction protection.
@@ -87,6 +102,26 @@ type KubernetesCluster struct {
 	NodePoolCount  int                `json:"node_pool_count"`
 	Protected      bool               `json:"protected"`
 	CreatedAt      string             `json:"created_at"`
+	// Credential describes the cluster's client certificate (kubeconfig). Nil when the API does not send it.
+	Credential *KubernetesCredential `json:"credential,omitempty"`
+}
+
+// KubernetesCredential is the state of a cluster's kubeconfig client certificate.
+type KubernetesCredential struct {
+	Generation       int     `json:"generation"`
+	IssuedAt         *string `json:"issued_at"`
+	ExpiresAt        *string `json:"expires_at"`
+	Regenerating     bool    `json:"regenerating"`
+	RevokePending    bool    `json:"revoke_pending"`
+	LegacyValidUntil *string `json:"legacy_valid_until"`
+}
+
+// KubeconfigRegenerateResponse is the answer of RegenerateKubeconfig. Mode is "init" or
+// "regenerate"; BaseGeneration is the generation before the call.
+type KubeconfigRegenerateResponse struct {
+	Detail         string `json:"detail"`
+	Mode           string `json:"mode"`
+	BaseGeneration int    `json:"base_generation"`
 }
 
 // KubernetesLocation represents a cluster's location.
@@ -327,6 +362,37 @@ func (s *kubernetesService) GetKubeconfig(ctx context.Context, clusterUUID strin
 
 	// Return raw response as string
 	return string(data), nil
+}
+
+func (s *kubernetesService) RegenerateKubeconfig(ctx context.Context, clusterUUID string) (*KubeconfigRegenerateResponse, error) {
+	var result KubeconfigRegenerateResponse
+	if err := s.client.postOnce(ctx, fmt.Sprintf("/kubernetes/%s/kubeconfig/regenerate", clusterUUID), nil, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+func (s *kubernetesService) WaitKubeconfigRegenerated(ctx context.Context, clusterUUID string, baseGeneration int, interval time.Duration) (*KubernetesCluster, error) {
+	if interval <= 0 {
+		interval = 5 * time.Second
+	}
+	for {
+		cluster, err := s.Get(ctx, clusterUUID)
+		if err != nil {
+			return nil, err
+		}
+		if c := cluster.Credential; c != nil && !c.Regenerating {
+			if c.Generation > baseGeneration {
+				return cluster, nil
+			}
+			return cluster, errors.New("kubeconfig regeneration failed: generation did not advance")
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(interval):
+		}
+	}
 }
 
 func (s *kubernetesService) Move(ctx context.Context, clusterUUID string, projectID int) error {

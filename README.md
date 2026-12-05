@@ -287,6 +287,18 @@ cluster, err := client.Kubernetes.Get(ctx, "cluster-uuid")
 // Download kubeconfig
 kubeconfig, err := client.Kubernetes.GetKubeconfig(ctx, "cluster-uuid")
 
+// Regenerate the kubeconfig. WARNING: this issues a new client certificate and revokes the
+// previous one within seconds, so every tool using the old kubeconfig stops working, and a
+// security email is sent. Re-download the file afterwards.
+regen, err := client.Kubernetes.RegenerateKubeconfig(ctx, "cluster-uuid")
+// Runs in the background (202). Done when cluster.Credential.Regenerating is false and
+// cluster.Credential.Generation > regen.BaseGeneration; failed when Regenerating is false and
+// Generation == regen.BaseGeneration. WaitKubeconfigRegenerated applies that rule for you.
+cluster, err = client.Kubernetes.WaitKubeconfigRegenerated(ctx, "cluster-uuid", regen.BaseGeneration, 0)
+kubeconfig, err = client.Kubernetes.GetKubeconfig(ctx, "cluster-uuid")
+// A 429 (10-minute cooldown) is returned as *cubepath.APIError with RetryAfter set;
+// the request is never retried automatically.
+
 // Move cluster to another project
 err = client.Kubernetes.Move(ctx, "cluster-uuid", newProjectID)
 
