@@ -35,8 +35,8 @@ type VPSService interface {
 	AttachNetwork(ctx context.Context, vpsID, networkID int) error
 	// DetachNetwork detaches the VPS from its private network; restart it to apply the change.
 	DetachNetwork(ctx context.Context, vpsID int) error
-	// VNCURL opens a console session (valid 5 minutes) on a running VPS. Connect a noVNC
-	// client to WebSocketURL and use Ticket as the VNC password.
+	// VNCURL opens a console session (valid 5 minutes) on a running VPS. Use the
+	// console from the CubePath panel (my.cubepath.com).
 	VNCURL(ctx context.Context, vpsID int) (*VNCSession, error)
 	Backups() VPSBackupService
 	ISOs() VPSISOService
@@ -104,7 +104,8 @@ type VPSPlanCluster struct {
 type VNCSession struct {
 	WebSocketURL string `json:"websocket_url"`
 	SessionID    string `json:"session_id"`
-	VNCInfo      struct {
+	// Deprecated: always empty; the console needs no password.
+	VNCInfo struct {
 		Ticket string `json:"ticket"`
 	} `json:"vnc_info"`
 }

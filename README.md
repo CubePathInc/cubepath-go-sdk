@@ -129,7 +129,7 @@ err = client.VPS.RemoveSSHKey(ctx, 12345, 47)
 err = client.VPS.AttachNetwork(ctx, 12345, networkID) // restart the VPS to apply
 err = client.VPS.DetachNetwork(ctx, 12345)
 
-// Console (noVNC): connect to WebSocketURL, the ticket is the VNC password
+// Console session; use the console from the CubePath panel (my.cubepath.com)
 session, err := client.VPS.VNCURL(ctx, 12345)
 ```
 
