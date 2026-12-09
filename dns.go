@@ -174,6 +174,10 @@ type DNSImportResult struct {
 	Skipped  int         `json:"skipped"`
 	Errors   []string    `json:"errors"`
 	Records  []DNSRecord `json:"records"`
+	// VerificationTXTName and VerificationTXTValue: set when the call created the zone and the
+	// domain has to prove its owner with a TXT record before the zone can be verified.
+	VerificationTXTName  *string `json:"verification_txt_name"`
+	VerificationTXTValue *string `json:"verification_txt_value"`
 }
 
 // ZoneScanResponse represents the response from scanning a zone.
