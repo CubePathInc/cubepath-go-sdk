@@ -38,7 +38,10 @@ func rateLimitClient(t *testing.T, retryAfter string, calls *int32, status int) 
 func TestRateLimitLongRetryAfterIsNotRetried(t *testing.T) {
 	var calls int32
 	c := rateLimitClient(t, "86400", &calls, 429)
-	_, err := c.doRequest(context.Background(), http.MethodDelete, "/floating_ips/x", nil)
+	resp, err := c.doRequest(context.Background(), http.MethodDelete, "/floating_ips/x", nil)
+	if resp != nil {
+		resp.Body.Close()
+	}
 	if err == nil {
 		t.Fatal("expected an error")
 	}
@@ -71,7 +74,10 @@ func TestRateLimitShortRetryAfterIsHonoured(t *testing.T) {
 func TestRateLimitExhaustedKeepsDetail(t *testing.T) {
 	var calls int32
 	c := rateLimitClient(t, "", &calls, 429)
-	_, err := c.doRequest(context.Background(), http.MethodGet, "/x", nil)
+	resp, err := c.doRequest(context.Background(), http.MethodGet, "/x", nil)
+	if resp != nil {
+		resp.Body.Close()
+	}
 	if calls != 3 {
 		t.Errorf("calls = %d, want 3", calls)
 	}
