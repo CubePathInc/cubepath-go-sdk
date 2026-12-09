@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -221,13 +222,21 @@ func (c *Client) newRequestWithURL(ctx context.Context, method, url string, body
 	return req, nil
 }
 
+// maxRateLimitWait is the longest Retry-After (or backoff) a 429 is retried for. A longer
+// wait, such as a daily limit, is returned to the caller instead.
+const maxRateLimitWait = 30 * time.Second
+
 // doRequest performs an HTTP request with retry logic.
 func (c *Client) doRequest(ctx context.Context, method, path string, body interface{}) (*http.Response, error) {
 	var lastErr error
+	var nextWait time.Duration
 
 	for attempt := 0; attempt <= c.maxRetries; attempt++ {
 		if attempt > 0 {
 			waitTime := c.calculateBackoff(attempt)
+			if nextWait > 0 {
+				waitTime = nextWait
+			}
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
@@ -247,6 +256,25 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body interf
 		resp, err := c.httpClient.Do(req)
 		if err != nil {
 			lastErr = err
+			continue
+		}
+
+		nextWait = 0
+		if resp.StatusCode == http.StatusTooManyRequests {
+			// Keep the API's own message. Wait as long as Retry-After asks, but give up
+			// right away when that is too long or no retries are left.
+			apiErr := parseAPIError(resp)
+			resp.Body.Close()
+			wait := c.calculateBackoff(attempt + 1)
+			var ae *APIError
+			if errors.As(apiErr, &ae) && ae.RetryAfter > 0 {
+				wait = ae.RetryAfter
+			}
+			if attempt == c.maxRetries || wait > maxRateLimitWait {
+				return nil, apiErr
+			}
+			nextWait = wait
+			lastErr = apiErr
 			continue
 		}
 

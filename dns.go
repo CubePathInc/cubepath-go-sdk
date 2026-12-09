@@ -2,6 +2,7 @@ package cubepath
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -63,8 +64,13 @@ type DNSZone struct {
 	// DNSTier is 1 (Free), 2 (Pro) or 3 (Business).
 	DNSTier    int     `json:"dns_tier"`
 	VerifiedAt *string `json:"verified_at"`
-	CreatedAt  string  `json:"created_at"`
-	UpdatedAt  string  `json:"updated_at"`
+	// VerificationTXTName and VerificationTXTValue are the ownership proof to publish as a TXT
+	// record in the DNS that serves the domain now, before the zone can be verified. Nil when
+	// no proof is needed.
+	VerificationTXTName  *string `json:"verification_txt_name"`
+	VerificationTXTValue *string `json:"verification_txt_value"`
+	CreatedAt            string  `json:"created_at"`
+	UpdatedAt            string  `json:"updated_at"`
 }
 
 // DNSRecord represents a DNS record.
@@ -99,9 +105,66 @@ type SOARecord struct {
 
 // ZoneVerifyResponse represents the response from verifying a zone.
 type ZoneVerifyResponse struct {
-	Verified    bool   `json:"verified"`
+	Verified bool `json:"verified"`
+	// Message is the explanation the API gives for the result. The API sends it as "detail";
+	// "message" is read as a fallback.
 	Message     string `json:"message"`
 	NextCheckAt string `json:"next_check_at"`
+}
+
+// UnmarshalJSON reads the explanation from "detail" (a string, a list of validation errors or
+// an object with "message"), falling back to "message".
+func (r *ZoneVerifyResponse) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Verified    bool            `json:"verified"`
+		Detail      json.RawMessage `json:"detail"`
+		Message     string          `json:"message"`
+		NextCheckAt string          `json:"next_check_at"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	r.Verified = raw.Verified
+	r.NextCheckAt = raw.NextCheckAt
+	r.Message = detailText(raw.Detail)
+	if r.Message == "" {
+		r.Message = raw.Message
+	}
+	return nil
+}
+
+// detailText extracts a human message from an API "detail" value: a string, the first "msg"
+// of a list of validation errors, or "message" inside an object.
+func detailText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var list []struct {
+		Msg string `json:"msg"`
+	}
+	if json.Unmarshal(raw, &list) == nil {
+		for _, e := range list {
+			if e.Msg != "" {
+				return e.Msg
+			}
+		}
+		return ""
+	}
+	var obj struct {
+		Message string `json:"message"`
+		Detail  string `json:"detail"`
+	}
+	if json.Unmarshal(raw, &obj) == nil {
+		if obj.Message != "" {
+			return obj.Message
+		}
+		return obj.Detail
+	}
+	return ""
 }
 
 // DNSImportResult is the result of a zone import or scan: the records imported (or found,
