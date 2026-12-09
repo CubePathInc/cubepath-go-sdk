@@ -35,8 +35,6 @@ type BaremetalService interface {
 	// ListOS returns the operating systems a server can be reinstalled with, each with the
 	// disk layouts compatible with its hardware.
 	ListOS(ctx context.Context, baremetalID string) ([]BaremetalOS, error)
-	// GetKVM returns the KVM console access of a server (the access is audit logged).
-	GetKVM(ctx context.Context, baremetalID string) (*BaremetalKVM, error)
 	// SetProtection enables or disables destruction protection.
 	SetProtection(ctx context.Context, baremetalID string, enabled bool) error
 	MoveToProject(ctx context.Context, baremetalID string, projectID int) error
@@ -164,7 +162,7 @@ type SensorReading struct {
 	Unit string `json:"unit"`
 }
 
-// IPMISession represents an IPMI proxy session.
+// IPMISession is a console session (IPMI or KVM) with a temporary username and password.
 type IPMISession struct {
 	ProxyURL    string `json:"proxy_url"`
 	Credentials struct {
@@ -225,14 +223,6 @@ type BaremetalOS struct {
 	OSName          string                `json:"os_name"`
 	OperatingSystem string                `json:"operating_system"`
 	DiskLayouts     []BaremetalDiskLayout `json:"disk_layouts"`
-}
-
-// BaremetalKVM is the KVM console access of a server.
-type BaremetalKVM struct {
-	URL       string  `json:"url"`
-	Username  string  `json:"username"`
-	Password  *string `json:"password"`
-	UpdatedAt string  `json:"updated_at"`
 }
 
 type baremetalService struct {
@@ -441,18 +431,6 @@ func (s *baremetalService) ListOS(ctx context.Context, baremetalID string) ([]Ba
 		return nil, err
 	}
 	return systems, nil
-}
-
-func (s *baremetalService) GetKVM(ctx context.Context, baremetalID string) (*BaremetalKVM, error) {
-	baremetalID, err := baremetalRef(baremetalID)
-	if err != nil {
-		return nil, err
-	}
-	var kvm BaremetalKVM
-	if err := s.client.get(ctx, fmt.Sprintf("/baremetal/%s/kvm", baremetalID), &kvm); err != nil {
-		return nil, err
-	}
-	return &kvm, nil
 }
 
 func (s *baremetalService) SetProtection(ctx context.Context, baremetalID string, enabled bool) error {

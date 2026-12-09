@@ -223,8 +223,6 @@ func TestEndpointRoutes(t *testing.T) {
 			"GET", "/baremetal/models", "", nil},
 		{"bm os", 200, `[]`, func(c *Client) error { _, err := c.Baremetal.ListOS(ctx, testUUID); return err },
 			"GET", "/baremetal/os/" + testUUID, "", nil},
-		{"bm kvm", 200, `{"url":"u"}`, func(c *Client) error { _, err := c.Baremetal.GetKVM(ctx, testUUID); return err },
-			"GET", "/baremetal/" + testUUID + "/kvm", "", nil},
 		{"bm protection", 200, `{}`, func(c *Client) error { return c.Baremetal.SetProtection(ctx, testUUID, true) },
 			"POST", "/baremetal/" + testUUID + "/protection", "", map[string]interface{}{"enabled": true}},
 		{"bm move", 200, `{}`, func(c *Client) error { return c.Baremetal.MoveToProject(ctx, testUUID, 3) },

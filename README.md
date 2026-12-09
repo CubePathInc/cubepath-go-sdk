@@ -230,7 +230,7 @@ sensors, err := client.Baremetal.BMCSensors(ctx, bmID)
 status, err := client.Baremetal.ReinstallStatus(ctx, bmID)
 err = client.Baremetal.CancelReinstall(ctx, bmID)
 
-// Create IPMI proxy session
+// Open the remote console (IPMI or KVM) with a temporary username and password
 session, err := client.Baremetal.IPMISession(ctx, bmID)
 fmt.Printf("IPMI URL: %s\n", session.ProxyURL)
 
@@ -247,9 +247,6 @@ err = client.Baremetal.Reinstall(ctx, bmID, &cubepath.ReinstallBaremetalRequest{
 // Catalog: models with stock per location, and the systems a server can install
 models, err := client.Baremetal.ListModels(ctx)
 systems, err := client.Baremetal.ListOS(ctx, bmID)
-
-// KVM console access
-kvm, err := client.Baremetal.GetKVM(ctx, bmID)
 
 // Protection, projects, SSH keys and private network
 err = client.Baremetal.SetProtection(ctx, bmID, true)

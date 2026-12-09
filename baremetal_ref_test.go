@@ -61,7 +61,6 @@ func TestBaremetalRefPassThroughAndRejection(t *testing.T) {
 		"MonitoringEnable":  func(r string) error { return c.Baremetal.MonitoringEnable(ctx, r) },
 		"MonitoringDisable": func(r string) error { return c.Baremetal.MonitoringDisable(ctx, r) },
 		"ListOS":            func(r string) error { _, e := c.Baremetal.ListOS(ctx, r); return e },
-		"GetKVM":            func(r string) error { _, e := c.Baremetal.GetKVM(ctx, r); return e },
 		"SetProtection":     func(r string) error { return c.Baremetal.SetProtection(ctx, r, true) },
 		"MoveToProject":     func(r string) error { return c.Baremetal.MoveToProject(ctx, r, 2) },
 		"AddSSHKeys":        func(r string) error { return c.Baremetal.AddSSHKeys(ctx, r, []int{1}) },
@@ -73,8 +72,8 @@ func TestBaremetalRefPassThroughAndRejection(t *testing.T) {
 		"BMCSensors":        func(r string) error { _, e := c.Baremetal.BMCSensors(ctx, r); return e },
 		"FloatingAssign":    func(r string) error { return c.FloatingIPs.Assign(ctx, "baremetal", r, "10.0.0.1") },
 	}
-	if len(calls) != 21 {
-		t.Fatalf("expected 20 baremetal methods plus the floating IP assign, got %d", len(calls))
+	if len(calls) != 20 {
+		t.Fatalf("expected 19 baremetal methods plus the floating IP assign, got %d", len(calls))
 	}
 	for name, call := range calls {
 		for _, bad := range []string{"", "5", "007", "5/power", "abc", "-1"} {
