@@ -146,9 +146,35 @@ type ManagedDatabase struct {
 	UpdatedAt   string  `json:"updated_at"`
 	// AllowedCIDRs are the networks that can connect; nil means any address.
 	AllowedCIDRs []string `json:"allowed_cidrs"`
-	// RestoreReport is set on a finished Apache Kafka restore: the gaps of the backup and
-	// the final retention of each restored topic (summary, topics, warnings).
-	RestoreReport json.RawMessage `json:"restore_report,omitempty"`
+	// RestoreReport is set on a finished Apache Kafka restore; nil otherwise.
+	RestoreReport *ManagedDatabaseRestoreReport `json:"restore_report"`
+}
+
+// ManagedDatabaseRestoreReport says what a restored Apache Kafka database got: a summary,
+// every restored topic with its gaps and final retention, and warnings.
+type ManagedDatabaseRestoreReport struct {
+	Summary  string                        `json:"summary"`
+	Topics   []ManagedDatabaseRestoreTopic `json:"topics"`
+	Warnings []string                      `json:"warnings"`
+}
+
+// ManagedDatabaseRestoreTopic is a restored topic. Records and the retentions are nil when
+// the backup did not say. RetentionExtended is true when the retention was lengthened so
+// the restored records are not deleted at once.
+type ManagedDatabaseRestoreTopic struct {
+	Name                string                      `json:"name"`
+	Records             *int64                      `json:"records"`
+	RetentionMsOriginal *int64                      `json:"retention_ms_original"`
+	RetentionMsFinal    *int64                      `json:"retention_ms_final"`
+	RetentionExtended   bool                        `json:"retention_extended"`
+	Gaps                []ManagedDatabaseRestoreGap `json:"gaps"`
+}
+
+// ManagedDatabaseRestoreGap is a range of offsets of a partition the backup did not have.
+type ManagedDatabaseRestoreGap struct {
+	Partition  int   `json:"partition"`
+	FromOffset int64 `json:"from_offset"`
+	ToOffset   int64 `json:"to_offset"`
 }
 
 // ManagedDatabaseBackupConfig is the backup policy set at creation. Backups are always on:
@@ -596,7 +622,11 @@ type ManagedDatabaseTopicChange struct {
 }
 
 // ManagedDatabaseACL is an Apache Kafka access rule. Role is "producer", "consumer",
-// "producer_consumer" or "admin"; the pattern types are "literal" or "prefixed". A nil group
+// "producer_consumer" or "admin"; "admin" is read and write plus the configuration of the
+// topics it matches and the deletion of their consumer groups, it does not create, change or
+// delete topics (CreateTopic, UpdateTopic and DeleteTopic do). With a "prefixed" pattern every
+// role but "consumer" can also create topics under the prefix with its own Kafka client. The
+// pattern types are "literal" or "prefixed". A nil group
 // pattern means the same type and pattern as the topic's. Status is "pending", "active",
 // "error" or "deleting".
 type ManagedDatabaseACL struct {
@@ -849,6 +879,8 @@ func (s *managedDatabaseService) ListTopics(ctx context.Context, uuid string) ([
 	return topics, nil
 }
 
+// CreateTopic creates a topic. A database holds at most 6000 topics (the API answers 400
+// managed_database.topic_count_limit beyond that) and the plan limits the total partitions.
 func (s *managedDatabaseService) CreateTopic(ctx context.Context, uuid string, req *CreateManagedDatabaseTopicRequest) (*ManagedDatabaseTopicChange, error) {
 	if req == nil || req.Name == "" {
 		return nil, fmt.Errorf("CreateManagedDatabaseTopicRequest.Name is required")

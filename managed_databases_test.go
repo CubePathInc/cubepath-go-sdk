@@ -2,7 +2,6 @@ package cubepath
 
 import (
 	"context"
-	"strings"
 	"testing"
 )
 
@@ -34,14 +33,35 @@ func TestManagedDatabaseEnginesDecode(t *testing.T) {
 
 func TestManagedDatabaseDecodesNewFields(t *testing.T) {
 	var rec recorded
-	c := newTestClient(t, 200, `{"uuid":"m1","project_id":3,"name":"db","label":null,"engine":"kafka","version":"4.0","engine_version":"4.0.1","topology":"kraft","replicas":1,"status":"active","endpoint_host":"h","endpoint_port":9093,"plan":{"uuid":"p1","name":"kafka.small","engine":"kafka","cpu":2,"memory_gb":4,"storage_gb":60,"max_replicas":3,"price_per_hour":0.03,"limits":{"max_partitions":300,"producer_byte_rate":null},"versions":["4.0"]},"location":{"id":1,"location_name":"eu-bcn-1","description":"Barcelona"},"backup_enabled":true,"backup_schedule_cron":"0 3 * * *","backup_hour_utc":3,"backup_retention_days":7,"billing_type":"hourly","protected":false,"updated_at":"2026-12-01T10:00:00","allowed_cidrs":["203.0.113.0/24"],"restore_report":{"summary":{"gaps":0}},"read_host":null}`, &rec)
+	c := newTestClient(t, 200, `{"uuid":"m1","project_id":3,"name":"db","label":null,"engine":"kafka","version":"4.0","engine_version":"4.0.1","topology":"kraft","replicas":1,"status":"active","endpoint_host":"h","endpoint_port":9093,"plan":{"uuid":"p1","name":"kafka.small","engine":"kafka","cpu":2,"memory_gb":4,"storage_gb":60,"max_replicas":3,"price_per_hour":0.03,"limits":{"max_partitions":300,"producer_byte_rate":null},"versions":["4.0"]},"location":{"id":1,"location_name":"eu-bcn-1","description":"Barcelona"},"backup_enabled":true,"backup_schedule_cron":"0 3 * * *","backup_hour_utc":3,"backup_retention_days":7,"billing_type":"hourly","protected":false,"updated_at":"2026-12-01T10:00:00","allowed_cidrs":["203.0.113.0/24"],"restore_report":null,"read_host":null}`, &rec)
 	db, err := c.ManagedDatabases.Get(context.Background(), "m1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(db.AllowedCIDRs) != 1 || *db.EngineVersion != "4.0.1" || *db.BackupHourUTC != 3 || db.ReadHost != nil || !strings.Contains(string(db.RestoreReport), "gaps") ||
+	if len(db.AllowedCIDRs) != 1 || *db.EngineVersion != "4.0.1" || *db.BackupHourUTC != 3 || db.ReadHost != nil || db.RestoreReport != nil ||
 		*db.Plan.Limits["max_partitions"] != 300 || db.Plan.Limits["producer_byte_rate"] != nil || db.Plan.Versions[0] != "4.0" {
 		t.Fatalf("decoded %+v", db)
+	}
+}
+
+func TestManagedDatabaseRestoreReportDecode(t *testing.T) {
+	var rec recorded
+	c := newTestClient(t, 200, `{"uuid":"m1","project_id":3,"name":"db","engine":"kafka","status":"active","restore_report":{"summary":"2 topics restored","topics":[{"name":"orders","records":120,"retention_ms_original":3600000,"retention_ms_final":86400000,"retention_extended":true,"gaps":[{"partition":0,"from_offset":10,"to_offset":19}]},{"name":"empty","records":null,"retention_ms_original":null,"retention_ms_final":null,"gaps":[]}],"warnings":["one topic had no data"]}}`, &rec)
+	db, err := c.ManagedDatabases.Get(context.Background(), "m1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := db.RestoreReport
+	if r == nil || r.Summary != "2 topics restored" || len(r.Topics) != 2 || len(r.Warnings) != 1 {
+		t.Fatalf("decoded %+v", r)
+	}
+	o := r.Topics[0]
+	if o.Name != "orders" || *o.Records != 120 || *o.RetentionMsOriginal != 3600000 || *o.RetentionMsFinal != 86400000 || !o.RetentionExtended ||
+		len(o.Gaps) != 1 || o.Gaps[0].Partition != 0 || o.Gaps[0].FromOffset != 10 || o.Gaps[0].ToOffset != 19 {
+		t.Fatalf("decoded topic %+v", o)
+	}
+	if e := r.Topics[1]; e.Records != nil || e.RetentionMsFinal != nil || e.RetentionExtended {
+		t.Fatalf("decoded empty topic %+v", e)
 	}
 }
 
