@@ -104,6 +104,58 @@ func TestEndpointRoutes(t *testing.T) {
 		}, "POST", "/managed-databases/m1/users", "", map[string]interface{}{"username": "app"}},
 		{"mdb user delete", 200, `{}`, func(c *Client) error { return c.ManagedDatabases.DeleteUser(ctx, "m1", "u1") },
 			"DELETE", "/managed-databases/m1/users/u1", "", nil},
+		{"mdb engines", 200, `[]`, func(c *Client) error { _, err := c.ManagedDatabases.ListEngines(ctx); return err },
+			"GET", "/managed-databases/engines", "", nil},
+		{"mdb backup", 200, `{"detail":"ok","uuid":"m1"}`, func(c *Client) error { _, err := c.ManagedDatabases.Backup(ctx, "m1"); return err },
+			"POST", "/managed-databases/m1/backups", "", nil},
+		{"mdb restore", 201, `{"uuid":"m2"}`, func(c *Client) error {
+			_, err := c.ManagedDatabases.Restore(ctx, "m1", &RestoreManagedDatabaseRequest{Name: "copy", RestoreToTime: "2026-12-01T10:00:00", RestoreTopics: []string{"a", "b"}})
+			return err
+		}, "POST", "/managed-databases/m1/restore", "", map[string]interface{}{"name": "copy", "restore_to_time": "2026-12-01T10:00:00", "restore_topics": []interface{}{"a", "b"}}},
+		{"mdb user create ch", 201, `{"uuid":"u1"}`, func(c *Client) error {
+			_, err := c.ManagedDatabases.CreateUser(ctx, "m1", &CreateManagedDatabaseUserRequest{Username: "app", AccessLevel: "read", DatabaseScope: []string{"a"}})
+			return err
+		}, "POST", "/managed-databases/m1/users", "", map[string]interface{}{"username": "app", "access_level": "read", "database_scope": []interface{}{"a"}}},
+		{"mdb user update", 200, `{"uuid":"u1"}`, func(c *Client) error {
+			_, err := c.ManagedDatabases.UpdateUser(ctx, "m1", "u1", &UpdateManagedDatabaseUserRequest{AccessLevel: "admin", AllDatabases: true})
+			return err
+		}, "PATCH", "/managed-databases/m1/users/u1", "", map[string]interface{}{"access_level": "admin", "database_scope": nil}},
+		{"mdb topics", 200, `[]`, func(c *Client) error { _, err := c.ManagedDatabases.ListTopics(ctx, "m1"); return err },
+			"GET", "/managed-databases/m1/topics", "", nil},
+		{"mdb topic create", 201, `{"uuid":"t1"}`, func(c *Client) error {
+			ms := int64(3600000)
+			_, err := c.ManagedDatabases.CreateTopic(ctx, "m1", &CreateManagedDatabaseTopicRequest{Name: "orders", Partitions: 3, RetentionMs: &ms})
+			return err
+		}, "POST", "/managed-databases/m1/topics", "", map[string]interface{}{"name": "orders", "partitions": 3.0, "retention_ms": 3600000.0}},
+		{"mdb topic update", 200, `{"uuid":"t1"}`, func(c *Client) error {
+			_, err := c.ManagedDatabases.UpdateTopic(ctx, "m1", "t1", &UpdateManagedDatabaseTopicRequest{Partitions: &two, ResetToDefault: []string{"retention_ms"}})
+			return err
+		}, "PATCH", "/managed-databases/m1/topics/t1", "", map[string]interface{}{"partitions": 2.0, "retention_ms": nil}},
+		{"mdb topic delete", 200, `{"uuid":"t1","status":"deleting"}`, func(c *Client) error { _, err := c.ManagedDatabases.DeleteTopic(ctx, "m1", "t1"); return err },
+			"DELETE", "/managed-databases/m1/topics/t1", "", nil},
+		{"mdb acls", 200, `[]`, func(c *Client) error { _, err := c.ManagedDatabases.ListACLs(ctx, "m1"); return err },
+			"GET", "/managed-databases/m1/acls", "", nil},
+		{"mdb acl create", 201, `{"uuid":"a1"}`, func(c *Client) error {
+			_, err := c.ManagedDatabases.CreateACL(ctx, "m1", &CreateManagedDatabaseACLRequest{UserUUID: "u1", Role: "consumer", TopicPatternType: "prefixed", TopicPattern: "orders."})
+			return err
+		}, "POST", "/managed-databases/m1/acls", "", map[string]interface{}{"user_uuid": "u1", "role": "consumer", "topic_pattern_type": "prefixed", "topic_pattern": "orders."}},
+		{"mdb acl delete", 200, `{}`, func(c *Client) error { return c.ManagedDatabases.DeleteACL(ctx, "m1", "a1") },
+			"DELETE", "/managed-databases/m1/acls/a1", "", nil},
+		{"mdb create allowed cidrs", 201, `{"uuid":"m1"}`, func(c *Client) error {
+			_, err := c.ManagedDatabases.Create(ctx, &CreateManagedDatabaseRequest{ProjectID: 5, Name: "db", Engine: "clickhouse", Version: "25.8", PlanUUID: "p1", AllowedCIDRs: []string{"203.0.113.0/24"}})
+			return err
+		}, "POST", "/managed-databases/", "", map[string]interface{}{"project_id": 5.0, "name": "db", "engine": "clickhouse", "version": "25.8", "plan_uuid": "p1", "allowed_cidrs": []interface{}{"203.0.113.0/24"}}},
+		{"mdb update allowed cidrs", 200, `{}`, func(c *Client) error {
+			return c.ManagedDatabases.Update(ctx, "m1", &UpdateManagedDatabaseRequest{AllowedCIDRs: []string{"203.0.113.0/24"}})
+		}, "PATCH", "/managed-databases/m1", "", map[string]interface{}{"allowed_cidrs": []interface{}{"203.0.113.0/24"}}},
+		{"mdb update open to any", 200, `{}`, func(c *Client) error {
+			return c.ManagedDatabases.Update(ctx, "m1", &UpdateManagedDatabaseRequest{OpenToAnyAddress: true})
+		}, "PATCH", "/managed-databases/m1", "", map[string]interface{}{"allowed_cidrs": nil}},
+		{"mdb scale confirm", 200, `{}`, func(c *Client) error {
+			one := 1
+			_, err := c.ManagedDatabases.Scale(ctx, "m1", &ScaleManagedDatabaseRequest{Replicas: &one, ConfirmDataRedundancyLoss: true})
+			return err
+		}, "POST", "/managed-databases/m1/scale", "", map[string]interface{}{"replicas": 1.0, "confirm_data_redundancy_loss": true}},
 
 		// DDoS Mitigation
 		{"ddos ips", 200, `{"single_ips":[],"subnets":[],"total":0}`, func(c *Client) error {
