@@ -8,17 +8,21 @@ import (
 	"strings"
 )
 
-// ManagedDatabaseService handles communication with the Managed Databases (MySQL, PostgreSQL
-// and Valkey) related methods of the CubePath API.
+// ManagedDatabaseService handles communication with the Managed Databases (MySQL, PostgreSQL,
+// Valkey, ClickHouse and Apache Kafka) related methods of the CubePath API.
 //
 // Every change is applied asynchronously: a database is created with status "provisioning",
 // and scaling, credential rotation and configuration changes move it to "scaling" or
 // "updating". Poll Get until the status is back to "active" before the next operation (the
 // API answers 409 while another operation of the same database is running).
 type ManagedDatabaseService interface {
-	// ListPlans returns the plans per location. Engine ("mysql", "postgresql", "valkey")
-	// filters the list; leave it empty for every engine. Prices are per node per hour.
+	// ListPlans returns the plans per location. Engine (one of the names ListEngines
+	// returns, such as "mysql", "clickhouse" or "kafka") filters the list; leave it empty for
+	// every engine. Prices are per node per hour.
 	ListPlans(ctx context.Context, engine string) ([]ManagedDatabaseLocationPlans, error)
+	// ListEngines returns the engines the platform offers with their versions, node counts,
+	// endpoints, features and tunable parameters.
+	ListEngines(ctx context.Context) ([]ManagedDatabaseEngine, error)
 
 	List(ctx context.Context) ([]ManagedDatabaseSummary, error)
 	Get(ctx context.Context, uuid string) (*ManagedDatabase, error)
@@ -29,7 +33,15 @@ type ManagedDatabaseService interface {
 	Delete(ctx context.Context, uuid string) error
 	SetProtection(ctx context.Context, uuid string, enabled bool) error
 
-	// Scale changes the number of replicas or the plan. Set exactly one of the two fields.
+	// Backup starts a full backup right now, in addition to the daily one. The database stays
+	// available while it runs.
+	Backup(ctx context.Context, uuid string) (*ManagedDatabaseBackupResponse, error)
+	// Restore creates a new database from the backups of an existing one; the original is
+	// never touched. Provisioning continues in the background: poll Get until the new
+	// database is "active".
+	Restore(ctx context.Context, uuid string, req *RestoreManagedDatabaseRequest) (*ManagedDatabaseCreated, error)
+
+	// Scale changes the number of replicas or the plan. Set exactly one of Replicas and PlanUUID.
 	Scale(ctx context.Context, uuid string, req *ScaleManagedDatabaseRequest) (*ManagedDatabaseScaleResponse, error)
 	// GetCredentials returns the admin user, password and connection URI. Only available
 	// while the database is active or degraded.
@@ -53,7 +65,22 @@ type ManagedDatabaseService interface {
 	// CreateUser creates a database user. Leave Password empty to have one generated; the
 	// password is only returned by this call.
 	CreateUser(ctx context.Context, uuid string, req *CreateManagedDatabaseUserRequest) (*ManagedDatabaseUserCreated, error)
+	// UpdateUser changes the access level and the logical databases of a user. The change is
+	// applied in the background.
+	UpdateUser(ctx context.Context, uuid, userUUID string, req *UpdateManagedDatabaseUserRequest) (*ManagedDatabaseUserUpdated, error)
 	DeleteUser(ctx context.Context, uuid, userUUID string) error
+
+	// Apache Kafka topics. Every change is applied in the background: follow Status.
+	ListTopics(ctx context.Context, uuid string) ([]ManagedDatabaseTopic, error)
+	CreateTopic(ctx context.Context, uuid string, req *CreateManagedDatabaseTopicRequest) (*ManagedDatabaseTopicChange, error)
+	UpdateTopic(ctx context.Context, uuid, topicUUID string, req *UpdateManagedDatabaseTopicRequest) (*ManagedDatabaseTopicChange, error)
+	DeleteTopic(ctx context.Context, uuid, topicUUID string) (*ManagedDatabaseTopicChange, error)
+
+	// Apache Kafka ACL rules: what each user can do on which topics and consumer groups.
+	// A new user has access to nothing until it gets a rule.
+	ListACLs(ctx context.Context, uuid string) ([]ManagedDatabaseACL, error)
+	CreateACL(ctx context.Context, uuid string, req *CreateManagedDatabaseACLRequest) (*ManagedDatabaseACLCreated, error)
+	DeleteACL(ctx context.Context, uuid, aclUUID string) error
 }
 
 // ManagedDatabasePlan represents a Managed Database plan. PricePerHour is per node.
@@ -67,6 +94,12 @@ type ManagedDatabasePlan struct {
 	StorageGB    int     `json:"storage_gb"`
 	MaxReplicas  int     `json:"max_replicas"`
 	PricePerHour float64 `json:"price_per_hour"`
+	// Versions are the engine versions an instance on the plan can be created with, newest
+	// first (the first is the default). Limits holds the limits of the plan that matter to a
+	// customer (max_partitions, max_partitions_per_topic, producer_byte_rate,
+	// consumer_byte_rate, max_table_num_to_throw); a value is nil when the plan sets none.
+	Versions []string        `json:"versions,omitempty"`
+	Limits   map[string]*int `json:"limits,omitempty"`
 }
 
 // ManagedDatabaseLocationPlans represents the plans available at a location.
@@ -102,22 +135,39 @@ type ManagedDatabase struct {
 	BackupEnabled       bool                `json:"backup_enabled"`
 	BackupScheduleCron  *string             `json:"backup_schedule_cron"`
 	BackupRetentionDays int                 `json:"backup_retention_days"`
-	BillingType         string              `json:"billing_type"`
-	UpdatedAt           string              `json:"updated_at"`
+	// BackupHourUTC is the hour of the daily full backup (nil when unknown).
+	BackupHourUTC *int `json:"backup_hour_utc"`
+	// EngineVersion is the lowest exact engine version among the active servers; Version
+	// stays the series chosen at creation. Only set by Get.
+	EngineVersion *string `json:"engine_version"`
+	// ReadHost is the host for reads (nil for engines without one, such as ClickHouse and Kafka).
+	ReadHost    *string `json:"read_host"`
+	BillingType string  `json:"billing_type"`
+	UpdatedAt   string  `json:"updated_at"`
+	// AllowedCIDRs are the networks that can connect; nil means any address.
+	AllowedCIDRs []string `json:"allowed_cidrs"`
+	// RestoreReport is set on a finished Apache Kafka restore: the gaps of the backup and
+	// the final retention of each restored topic (summary, topics, warnings).
+	RestoreReport json.RawMessage `json:"restore_report,omitempty"`
 }
 
-// ManagedDatabaseBackupConfig is the backup policy set at creation: a 5-field cron schedule
-// (minute hour day month weekday) and the retention in days (1-365, default 7).
+// ManagedDatabaseBackupConfig is the backup policy set at creation. Backups are always on:
+// HourUTC (0-23) is the hour of the daily full backup (chosen for you when nil) and
+// RetentionDays how long they are kept (1-30, default 7; 1-25 for ClickHouse and Kafka).
 type ManagedDatabaseBackupConfig struct {
-	ScheduleCron  string `json:"schedule_cron"`
-	RetentionDays int    `json:"retention_days,omitempty"`
+	HourUTC       *int `json:"hour_utc,omitempty"`
+	RetentionDays int  `json:"retention_days,omitempty"`
 }
 
 // CreateManagedDatabaseRequest represents a request to create a Managed Database.
 //
-// Engine is "mysql", "postgresql" or "valkey"; Version must be one of the versions the
-// platform offers for the engine; PlanUUID comes from ListPlans. Replicas defaults to 3 and
-// has an engine minimum (mysql 3, postgresql 2, valkey 2). Topology defaults per engine.
+// Engine is one of the names ListEngines returns ("mysql", "postgresql", "valkey",
+// "clickhouse", "kafka"); Version must be one of the versions the platform offers for the
+// plan (see ManagedDatabasePlan.Versions); PlanUUID comes from ListPlans. Replicas is the
+// number of servers: 1 by default, or 3 for high availability (check the node counts of the
+// engine). Topology defaults per engine. AllowedCIDRs limits the networks that can connect
+// (IPv4 or IPv6 CIDR, at most 32; private, loopback, link-local and carrier-grade NAT ranges
+// are refused); leave it nil to leave the database open to any address.
 type CreateManagedDatabaseRequest struct {
 	ProjectID int                          `json:"project_id"`
 	Name      string                       `json:"name"`
@@ -127,6 +177,8 @@ type CreateManagedDatabaseRequest struct {
 	Replicas  int                          `json:"replicas,omitempty"`
 	Topology  string                       `json:"topology,omitempty"`
 	Backup    *ManagedDatabaseBackupConfig `json:"backup,omitempty"`
+
+	AllowedCIDRs []string `json:"allowed_cidrs,omitempty"`
 }
 
 // ManagedDatabaseCreated is the response of a creation. Provisioning continues in the
@@ -141,25 +193,55 @@ type ManagedDatabaseCreated struct {
 }
 
 // ManagedDatabaseBackupUpdate changes the backup policy; nil fields are left unchanged.
+// Backups cannot be turned off.
 type ManagedDatabaseBackupUpdate struct {
-	Enabled       *bool   `json:"enabled,omitempty"`
-	ScheduleCron  *string `json:"schedule_cron,omitempty"`
-	RetentionDays *int    `json:"retention_days,omitempty"`
+	HourUTC       *int `json:"hour_utc,omitempty"`
+	RetentionDays *int `json:"retention_days,omitempty"`
 }
 
-// UpdateManagedDatabaseRequest represents a request to update the name, label or backup
-// policy of a Managed Database. At least one field is required.
+// UpdateManagedDatabaseRequest represents a request to update the name, label, backup
+// policy or allowed networks of a Managed Database. At least one field is required.
+//
+// AllowedCIDRs replaces the list of networks that can connect; it must not be empty. To
+// open the database to any address again, set OpenToAnyAddress.
 type UpdateManagedDatabaseRequest struct {
-	Name   *string                      `json:"name,omitempty"`
-	Label  *string                      `json:"label,omitempty"`
-	Backup *ManagedDatabaseBackupUpdate `json:"backup,omitempty"`
+	Name             *string                      `json:"name,omitempty"`
+	Label            *string                      `json:"label,omitempty"`
+	Backup           *ManagedDatabaseBackupUpdate `json:"backup,omitempty"`
+	AllowedCIDRs     []string                     `json:"-"`
+	OpenToAnyAddress bool                         `json:"-"`
+}
+
+// MarshalJSON writes allowed_cidrs only when AllowedCIDRs is set, and an explicit null for
+// OpenToAnyAddress, which is how the API opens the database again.
+func (r UpdateManagedDatabaseRequest) MarshalJSON() ([]byte, error) {
+	body := map[string]interface{}{}
+	if r.Name != nil {
+		body["name"] = r.Name
+	}
+	if r.Label != nil {
+		body["label"] = r.Label
+	}
+	if r.Backup != nil {
+		body["backup"] = r.Backup
+	}
+	if len(r.AllowedCIDRs) > 0 {
+		body["allowed_cidrs"] = r.AllowedCIDRs
+	} else if r.OpenToAnyAddress {
+		body["allowed_cidrs"] = nil
+	}
+	return json.Marshal(body)
 }
 
 // ScaleManagedDatabaseRequest scales a database horizontally (Replicas) or vertically
 // (PlanUUID, a plan of the same engine and location). Set exactly one of them.
+//
+// ConfirmDataRedundancyLoss must be true to go from 3 servers to 1 in Apache Kafka, because
+// every topic then keeps a single copy of its data.
 type ScaleManagedDatabaseRequest struct {
-	Replicas *int    `json:"replicas,omitempty"`
-	PlanUUID *string `json:"plan_uuid,omitempty"`
+	Replicas                  *int    `json:"replicas,omitempty"`
+	PlanUUID                  *string `json:"plan_uuid,omitempty"`
+	ConfirmDataRedundancyLoss bool    `json:"confirm_data_redundancy_loss,omitempty"`
 }
 
 // ManagedDatabaseScaleResponse is the response of a scale request: Replicas is set for
@@ -171,13 +253,31 @@ type ManagedDatabaseScaleResponse struct {
 	Plan     *string `json:"plan"`
 }
 
-// ManagedDatabaseCredentials are the connection credentials of the admin user.
-type ManagedDatabaseCredentials struct {
+// ManagedDatabaseEndpoint is one address a client connects to. Role is "primary", "read",
+// "bootstrap" (Kafka: the address that finds the brokers) or "broker" (Kafka: one server).
+// Protocol is "mysql", "postgresql", "redis", "clickhouse-native", "https" or "kafka".
+type ManagedDatabaseEndpoint struct {
+	Name     string `json:"name"`
+	Role     string `json:"role"`
+	Protocol string `json:"protocol"`
 	Host     string `json:"host"`
 	Port     int    `json:"port"`
-	Username string `json:"username"`
-	Password string `json:"password"`
-	URI      string `json:"uri"`
+	TLS      bool   `json:"tls"`
+}
+
+// ManagedDatabaseCredentials are the connection credentials of the admin user. Host, Port
+// and URI are the main endpoint (the Kafka URI is the bootstrap host:port); Endpoints lists
+// every address and ConnectionOptions the client settings that are not a host or a port
+// (Kafka: security_protocol and sasl_mechanism).
+type ManagedDatabaseCredentials struct {
+	Host              string                    `json:"host"`
+	ReadHost          *string                   `json:"read_host"`
+	Port              int                       `json:"port"`
+	Username          string                    `json:"username"`
+	Password          string                    `json:"password"`
+	URI               string                    `json:"uri"`
+	Endpoints         []ManagedDatabaseEndpoint `json:"endpoints"`
+	ConnectionOptions map[string]string         `json:"connection_options"`
 }
 
 // ManagedDatabaseConfigParam describes one tunable parameter. Min and Max are set for
@@ -242,17 +342,64 @@ type ManagedDatabaseLogicalDatabaseCreated struct {
 
 // ManagedDatabaseUser represents a database user. The password is never listed.
 type ManagedDatabaseUser struct {
-	UUID      string  `json:"uuid"`
-	Username  string  `json:"username"`
-	Status    string  `json:"status"`
-	CreatedAt *string `json:"created_at"`
+	UUID     string `json:"uuid"`
+	Username string `json:"username"`
+	Status   string `json:"status"`
+	// AccessLevel is "read", "write" or "admin" in ClickHouse; the other engines keep "write".
+	AccessLevel string `json:"access_level"`
+	// DatabaseScope lists the logical databases the user reaches; nil means every database.
+	DatabaseScope []string `json:"database_scope"`
+	// PasswordManaged is false for a user created with SQL whose password the platform does
+	// not know until a password reset is made.
+	PasswordManaged bool    `json:"password_managed"`
+	CreatedAt       *string `json:"created_at"`
 }
 
 // CreateManagedDatabaseUserRequest represents a request to create a database user. The
 // password (12-64 characters) is generated when empty.
+//
+// AccessLevel ("read", "write" or "admin"; ClickHouse only, default "write") and
+// DatabaseScope (the logical databases the user can reach; nil means every database) are
+// refused by the engines that have no such thing.
 type CreateManagedDatabaseUserRequest struct {
+	Username      string   `json:"username"`
+	Password      string   `json:"password,omitempty"`
+	AccessLevel   string   `json:"access_level,omitempty"`
+	DatabaseScope []string `json:"database_scope,omitempty"`
+}
+
+// UpdateManagedDatabaseUserRequest changes the access of a user. Set at least one field.
+// AccessLevel is "read", "write" or "admin" (ClickHouse only). DatabaseScope replaces the
+// logical databases the user can reach; to give the user every database again set
+// AllDatabases instead.
+type UpdateManagedDatabaseUserRequest struct {
+	AccessLevel   string
+	DatabaseScope []string
+	AllDatabases  bool
+}
+
+// MarshalJSON writes only the fields that are set; AllDatabases is an explicit null
+// database_scope.
+func (r UpdateManagedDatabaseUserRequest) MarshalJSON() ([]byte, error) {
+	body := map[string]interface{}{}
+	if r.AccessLevel != "" {
+		body["access_level"] = r.AccessLevel
+	}
+	if len(r.DatabaseScope) > 0 {
+		body["database_scope"] = r.DatabaseScope
+	} else if r.AllDatabases {
+		body["database_scope"] = nil
+	}
+	return json.Marshal(body)
+}
+
+// ManagedDatabaseUserUpdated is the response of a user change, applied in the background:
+// follow Status.
+type ManagedDatabaseUserUpdated struct {
+	Detail   string `json:"detail"`
+	UUID     string `json:"uuid"`
 	Username string `json:"username"`
-	Password string `json:"password,omitempty"`
+	Status   string `json:"status"`
 }
 
 // ManagedDatabaseUserCreated is the response of a user creation, with its password.
@@ -262,6 +409,229 @@ type ManagedDatabaseUserCreated struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
 	Status   string `json:"status"`
+	// Notice is set in Kafka: a new user has access to nothing until it gets ACL rules.
+	Notice *string `json:"notice"`
+}
+
+// ManagedDatabaseEngineEndpoint is an address kind of an engine. A "<ordinal>" in Name
+// stands for the number of a server (Kafka brokers).
+type ManagedDatabaseEngineEndpoint struct {
+	Name     string `json:"name"`
+	Role     string `json:"role"`
+	Protocol string `json:"protocol"`
+	Port     int    `json:"port"`
+	TLS      bool   `json:"tls"`
+}
+
+// ManagedDatabaseEngineFeatures says what an engine supports. UserLevels lists the access
+// levels of a user (nil: the engine has none).
+type ManagedDatabaseEngineFeatures struct {
+	Databases            bool     `json:"databases"`
+	Topics               bool     `json:"topics"`
+	ACLs                 bool     `json:"acls"`
+	UserLevels           []string `json:"user_levels"`
+	Backups              bool     `json:"backups"`
+	PointInTime          bool     `json:"point_in_time"`
+	PointInTimePrecision *string  `json:"point_in_time_precision"`
+	RestoreTopics        bool     `json:"restore_topics"`
+	ReadHost             bool     `json:"read_host"`
+	Failovers            bool     `json:"failovers"`
+	Switchover           bool     `json:"switchover"`
+	AllowedCIDRs         bool     `json:"allowed_cidrs"`
+}
+
+// ManagedDatabaseEngineBackupRetention is the range of days backups are kept for an engine.
+type ManagedDatabaseEngineBackupRetention struct {
+	Min     int `json:"min"`
+	Max     int `json:"max"`
+	Default int `json:"default"`
+}
+
+// ManagedDatabaseEngineConfigParam describes a tunable parameter of an engine. Max is null
+// when it depends on the plan (MaxFromPlan: "vcpu", "ram_0.6" or "disk_0.8"); AlsoAllow
+// lists the values accepted besides the range.
+type ManagedDatabaseEngineConfigParam struct {
+	Type            string          `json:"type"`
+	Default         json.RawMessage `json:"default"`
+	Min             json.RawMessage `json:"min"`
+	Max             json.RawMessage `json:"max"`
+	Enum            json.RawMessage `json:"enum"`
+	Decimals        *int            `json:"decimals"`
+	MaxLength       *int            `json:"max_length"`
+	MaxFromPlan     *string         `json:"max_from_plan"`
+	AlsoAllow       []int           `json:"also_allow"`
+	RequiresRestart bool            `json:"requires_restart"`
+	Description     string          `json:"description"`
+}
+
+// ManagedDatabaseEngine is one database engine: its versions, topology, node counts,
+// endpoints, features, tunable parameters and the kinds of objects the API manages for it
+// (ObjectTypes: "database", "user", "topic", "acl"). Model is "withprimary" or "leaderless".
+type ManagedDatabaseEngine struct {
+	Engine            string                                      `json:"engine"`
+	Label             string                                      `json:"label"`
+	Versions          []string                                    `json:"versions"`
+	DefaultVersion    *string                                     `json:"default_version"`
+	Topology          string                                      `json:"topology"`
+	Model             string                                      `json:"model"`
+	NodeCounts        []int                                       `json:"node_counts"`
+	DefaultPort       int                                         `json:"default_port"`
+	Endpoints         []ManagedDatabaseEngineEndpoint             `json:"endpoints"`
+	ConnectionOptions map[string]string                           `json:"connection_options"`
+	Features          ManagedDatabaseEngineFeatures               `json:"features"`
+	BackupRetention   ManagedDatabaseEngineBackupRetention        `json:"backup_retention"`
+	Config            map[string]ManagedDatabaseEngineConfigParam `json:"config"`
+	ObjectTypes       []string                                    `json:"object_types"`
+	AlertMetrics      []string                                    `json:"alert_metrics"`
+}
+
+// ManagedDatabaseBackupResponse confirms that an on-demand backup was started.
+type ManagedDatabaseBackupResponse struct {
+	Detail string `json:"detail"`
+	UUID   string `json:"uuid"`
+}
+
+// RestoreManagedDatabaseRequest creates a new database from the backups of an existing one.
+//
+// Name is the name of the new database. RestoreToTime (ISO 8601, UTC without offset) is the
+// moment to restore to: PostgreSQL and MySQL restore to the exact second, Valkey to the last
+// backup at or before it, Apache Kafka to the copy cycle closest to it (about 5 minutes);
+// ClickHouse does not restore to a moment and always uses the latest backup. Leave it empty
+// for the most recent data. RestoreTopics (Kafka only, at most 100, no repeats) names the
+// topics to bring; leave it nil for every topic. ProjectID and PlanUUID default to the
+// original's (the plan needs the same engine and location, with at least the original's
+// disk).
+type RestoreManagedDatabaseRequest struct {
+	Name          string   `json:"name"`
+	RestoreToTime string   `json:"restore_to_time,omitempty"`
+	RestoreTopics []string `json:"restore_topics,omitempty"`
+	ProjectID     *int     `json:"project_id,omitempty"`
+	PlanUUID      string   `json:"plan_uuid,omitempty"`
+}
+
+// ManagedDatabaseTopic is an Apache Kafka topic. Source is "managed" (created through the
+// API) or "external" (created with your own Kafka client and adopted). Status is "pending",
+// "active", "error" or "deleting". ReplicationFactor is the number of servers.
+type ManagedDatabaseTopic struct {
+	UUID              string  `json:"uuid"`
+	Name              string  `json:"name"`
+	Partitions        int     `json:"partitions"`
+	ReplicationFactor int     `json:"replication_factor"`
+	RetentionMs       *int64  `json:"retention_ms"`
+	RetentionBytes    *int64  `json:"retention_bytes"`
+	CleanupPolicy     string  `json:"cleanup_policy"`
+	MaxMessageBytes   *int    `json:"max_message_bytes"`
+	Source            string  `json:"source"`
+	Status            string  `json:"status"`
+	CreatedAt         *string `json:"created_at"`
+	UpdatedAt         *string `json:"updated_at"`
+}
+
+// CreateManagedDatabaseTopicRequest creates a topic. Name is 1 to 249 letters, digits, ".",
+// "_" or "-". Partitions goes from 1 to the cap of the plan. RetentionMs is from 3600000
+// (1 hour) to 31536000000 (365 days); RetentionBytes is per partition and replica, at least
+// 1048576; CleanupPolicy is "delete" (default), "compact" or "compact,delete";
+// MaxMessageBytes is from 1024 to 16777216. A nil optional field leaves the default.
+type CreateManagedDatabaseTopicRequest struct {
+	Name            string `json:"name"`
+	Partitions      int    `json:"partitions"`
+	RetentionMs     *int64 `json:"retention_ms,omitempty"`
+	RetentionBytes  *int64 `json:"retention_bytes,omitempty"`
+	CleanupPolicy   string `json:"cleanup_policy,omitempty"`
+	MaxMessageBytes *int   `json:"max_message_bytes,omitempty"`
+}
+
+// UpdateManagedDatabaseTopicRequest changes a topic; set at least one field. Partitions can
+// only grow. A field left nil is not sent; to put the default of the cluster back on a
+// setting, name it in ResetToDefault ("retention_ms", "retention_bytes" or
+// "max_message_bytes"), which sends an explicit null.
+type UpdateManagedDatabaseTopicRequest struct {
+	Partitions      *int
+	RetentionMs     *int64
+	RetentionBytes  *int64
+	CleanupPolicy   *string
+	MaxMessageBytes *int
+	ResetToDefault  []string
+}
+
+// MarshalJSON writes only the fields that are set, and an explicit null for each name in
+// ResetToDefault.
+func (r UpdateManagedDatabaseTopicRequest) MarshalJSON() ([]byte, error) {
+	body := map[string]interface{}{}
+	if r.Partitions != nil {
+		body["partitions"] = *r.Partitions
+	}
+	if r.RetentionMs != nil {
+		body["retention_ms"] = *r.RetentionMs
+	}
+	if r.RetentionBytes != nil {
+		body["retention_bytes"] = *r.RetentionBytes
+	}
+	if r.CleanupPolicy != nil {
+		body["cleanup_policy"] = *r.CleanupPolicy
+	}
+	if r.MaxMessageBytes != nil {
+		body["max_message_bytes"] = *r.MaxMessageBytes
+	}
+	for _, name := range r.ResetToDefault {
+		switch name {
+		case "retention_ms", "retention_bytes", "max_message_bytes":
+			if _, set := body[name]; !set {
+				body[name] = nil
+			}
+		default:
+			return nil, fmt.Errorf("UpdateManagedDatabaseTopicRequest.ResetToDefault: %q cannot be reset", name)
+		}
+	}
+	return json.Marshal(body)
+}
+
+// ManagedDatabaseTopicChange is the response of a topic creation, change or deletion,
+// applied in the background: follow Status.
+type ManagedDatabaseTopicChange struct {
+	Detail string `json:"detail"`
+	UUID   string `json:"uuid"`
+	Name   string `json:"name"`
+	Status string `json:"status"`
+}
+
+// ManagedDatabaseACL is an Apache Kafka access rule. Role is "producer", "consumer",
+// "producer_consumer" or "admin"; the pattern types are "literal" or "prefixed". A nil group
+// pattern means the same type and pattern as the topic's. Status is "pending", "active",
+// "error" or "deleting".
+type ManagedDatabaseACL struct {
+	UUID             string  `json:"uuid"`
+	UserUUID         string  `json:"user_uuid"`
+	Role             string  `json:"role"`
+	TopicPatternType string  `json:"topic_pattern_type"`
+	TopicPattern     string  `json:"topic_pattern"`
+	GroupPatternType *string `json:"group_pattern_type"`
+	GroupPattern     *string `json:"group_pattern"`
+	Status           string  `json:"status"`
+	CreatedAt        *string `json:"created_at"`
+	UpdatedAt        *string `json:"updated_at"`
+}
+
+// CreateManagedDatabaseACLRequest creates an access rule of a user on topics and, for the
+// roles that read, on consumer groups. TopicPattern is a topic name ("literal") or its
+// start ("prefixed"), 1 to 249 letters, digits, ".", "_" and "-"; a single "*" with
+// "literal" means every topic. GroupPatternType and GroupPattern only apply to "consumer",
+// "producer_consumer" and "admin"; leave both empty to use the topic pattern.
+type CreateManagedDatabaseACLRequest struct {
+	UserUUID         string `json:"user_uuid"`
+	Role             string `json:"role"`
+	TopicPatternType string `json:"topic_pattern_type"`
+	TopicPattern     string `json:"topic_pattern"`
+	GroupPatternType string `json:"group_pattern_type,omitempty"`
+	GroupPattern     string `json:"group_pattern,omitempty"`
+}
+
+// ManagedDatabaseACLCreated is the response of an ACL rule creation, applied in the
+// background: follow Status.
+type ManagedDatabaseACLCreated struct {
+	Detail string `json:"detail"`
+	UUID   string `json:"uuid"`
+	Status string `json:"status"`
 }
 
 type managedDatabaseService struct {
@@ -431,4 +801,103 @@ func (s *managedDatabaseService) CreateUser(ctx context.Context, uuid string, re
 
 func (s *managedDatabaseService) DeleteUser(ctx context.Context, uuid, userUUID string) error {
 	return s.client.del(ctx, mdbPath(uuid, "users", url.PathEscape(userUUID)))
+}
+
+func (s *managedDatabaseService) ListEngines(ctx context.Context) ([]ManagedDatabaseEngine, error) {
+	var engines []ManagedDatabaseEngine
+	if err := s.client.get(ctx, "/managed-databases/engines", &engines); err != nil {
+		return nil, err
+	}
+	return engines, nil
+}
+
+func (s *managedDatabaseService) Backup(ctx context.Context, uuid string) (*ManagedDatabaseBackupResponse, error) {
+	var result ManagedDatabaseBackupResponse
+	if err := s.client.post(ctx, mdbPath(uuid, "backups"), nil, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+func (s *managedDatabaseService) Restore(ctx context.Context, uuid string, req *RestoreManagedDatabaseRequest) (*ManagedDatabaseCreated, error) {
+	if req == nil || req.Name == "" {
+		return nil, fmt.Errorf("RestoreManagedDatabaseRequest.Name is required")
+	}
+	var created ManagedDatabaseCreated
+	if err := s.client.post(ctx, mdbPath(uuid, "restore"), req, &created); err != nil {
+		return nil, err
+	}
+	return &created, nil
+}
+
+func (s *managedDatabaseService) UpdateUser(ctx context.Context, uuid, userUUID string, req *UpdateManagedDatabaseUserRequest) (*ManagedDatabaseUserUpdated, error) {
+	if req == nil || (req.AccessLevel == "" && len(req.DatabaseScope) == 0 && !req.AllDatabases) {
+		return nil, fmt.Errorf("UpdateManagedDatabaseUserRequest needs AccessLevel, DatabaseScope or AllDatabases")
+	}
+	var result ManagedDatabaseUserUpdated
+	if err := s.client.patch(ctx, mdbPath(uuid, "users", url.PathEscape(userUUID)), req, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+func (s *managedDatabaseService) ListTopics(ctx context.Context, uuid string) ([]ManagedDatabaseTopic, error) {
+	var topics []ManagedDatabaseTopic
+	if err := s.client.get(ctx, mdbPath(uuid, "topics"), &topics); err != nil {
+		return nil, err
+	}
+	return topics, nil
+}
+
+func (s *managedDatabaseService) CreateTopic(ctx context.Context, uuid string, req *CreateManagedDatabaseTopicRequest) (*ManagedDatabaseTopicChange, error) {
+	if req == nil || req.Name == "" {
+		return nil, fmt.Errorf("CreateManagedDatabaseTopicRequest.Name is required")
+	}
+	var created ManagedDatabaseTopicChange
+	if err := s.client.post(ctx, mdbPath(uuid, "topics"), req, &created); err != nil {
+		return nil, err
+	}
+	return &created, nil
+}
+
+func (s *managedDatabaseService) UpdateTopic(ctx context.Context, uuid, topicUUID string, req *UpdateManagedDatabaseTopicRequest) (*ManagedDatabaseTopicChange, error) {
+	if req == nil {
+		return nil, fmt.Errorf("UpdateManagedDatabaseTopicRequest is required")
+	}
+	var result ManagedDatabaseTopicChange
+	if err := s.client.patch(ctx, mdbPath(uuid, "topics", url.PathEscape(topicUUID)), req, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+func (s *managedDatabaseService) DeleteTopic(ctx context.Context, uuid, topicUUID string) (*ManagedDatabaseTopicChange, error) {
+	var result ManagedDatabaseTopicChange
+	if err := s.client.delWithResult(ctx, mdbPath(uuid, "topics", url.PathEscape(topicUUID)), &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+func (s *managedDatabaseService) ListACLs(ctx context.Context, uuid string) ([]ManagedDatabaseACL, error) {
+	var acls []ManagedDatabaseACL
+	if err := s.client.get(ctx, mdbPath(uuid, "acls"), &acls); err != nil {
+		return nil, err
+	}
+	return acls, nil
+}
+
+func (s *managedDatabaseService) CreateACL(ctx context.Context, uuid string, req *CreateManagedDatabaseACLRequest) (*ManagedDatabaseACLCreated, error) {
+	if req == nil || req.UserUUID == "" {
+		return nil, fmt.Errorf("CreateManagedDatabaseACLRequest.UserUUID is required")
+	}
+	var created ManagedDatabaseACLCreated
+	if err := s.client.post(ctx, mdbPath(uuid, "acls"), req, &created); err != nil {
+		return nil, err
+	}
+	return &created, nil
+}
+
+func (s *managedDatabaseService) DeleteACL(ctx context.Context, uuid, aclUUID string) error {
+	return s.client.del(ctx, mdbPath(uuid, "acls", url.PathEscape(aclUUID)))
 }
