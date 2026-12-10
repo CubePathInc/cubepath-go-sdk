@@ -6,7 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -163,5 +166,38 @@ func TestEventDestinationVPSRulesCount(t *testing.T) {
 	out, err := c.ObjectStorage.ListEventDestinations(context.Background())
 	if err != nil || len(out) != 1 || out[0].VPSRulesCount != 2 || out[0].RulesCount != 1 {
 		t.Fatalf("got %v %+v", err, out)
+	}
+}
+
+func TestSpotDecodeInterruptedCancelledAndEscape(t *testing.T) {
+	const base = `{"id":"evt_2","type":"%s","created_at":"2026-12-10T10:02:10Z","data":{"vps_id":12345,"vps_name":"worker-7","project_id":7,"plan_name":"gp.small.spot","location":"Miami","kubernetes":null,"interruption":{"id":"6f1c2a0e-8b1d-4c63-9e1f-0a5b7d3c9e11","action":"delete","state":"%s","notice_at":"2026-12-10T10:00:00Z","action_at":"2026-12-10T10:02:00Z","hard_stop_at":"2026-12-10T10:02:30Z","completed_at":"2026-12-10T10:02:10Z"}}}`
+	for _, tc := range []struct{ typ, state string }{
+		{"vps.spot.interrupted", SpotStateCompleted},
+		{"vps.spot.interrupted", SpotStateCompletedByCustomer},
+		{"vps.spot.interruption_cancelled", SpotStateCancelled},
+	} {
+		var ev SpotEvent
+		if err := json.Unmarshal([]byte(fmt.Sprintf(base, tc.typ, tc.state)), &ev); err != nil {
+			t.Fatal(err)
+		}
+		in := ev.Data.Interruption
+		if ev.Type != tc.typ || in == nil || in.State != tc.state || in.CompletedAt == nil || *in.CompletedAt != "2026-12-10T10:02:10Z" {
+			t.Fatalf("%s/%s decoded %+v", tc.typ, tc.state, ev)
+		}
+	}
+
+	var uri string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		uri = r.RequestURI
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"detail":"ok"}`)
+	}))
+	t.Cleanup(srv.Close)
+	c, err := NewClient("token", WithBaseURL(srv.URL), WithMaxRetries(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Spot().DeleteEventRule(context.Background(), "a/b c"); err != nil || uri != "/spot/event-rules/a%2Fb%20c" {
+		t.Fatalf("uri %q err %v", uri, err)
 	}
 }
