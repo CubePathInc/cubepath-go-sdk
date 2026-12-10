@@ -62,7 +62,7 @@ type SpotInterruption struct {
 	VPSName     string          `json:"vps_name"`
 	PlanName    string          `json:"plan_name"`
 	Location    string          `json:"location"`
-	ProjectID   int             `json:"project_id"`
+	ProjectID   *int            `json:"project_id"`
 	Kubernetes  *SpotKubernetes `json:"kubernetes"`
 	Action      string          `json:"action"`
 	State       string          `json:"state"`
@@ -193,7 +193,7 @@ type SpotEvent struct {
 type SpotEventData struct {
 	VPSID        int                    `json:"vps_id"`
 	VPSName      string                 `json:"vps_name"`
-	ProjectID    int                    `json:"project_id"`
+	ProjectID    *int                   `json:"project_id"`
 	PlanName     string                 `json:"plan_name"`
 	Location     string                 `json:"location"`
 	Kubernetes   *SpotKubernetes        `json:"kubernetes"`

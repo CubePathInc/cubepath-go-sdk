@@ -81,6 +81,8 @@ type KubernetesPlan struct {
 	EffectivePricePerHour *float64 `json:"effective_price_per_hour,omitempty"`
 	DiscountPercent       *float64 `json:"discount_percent,omitempty"`
 	DiscountLabel         *string  `json:"discount_label,omitempty"`
+	// Spot is true for spot plans (they can be interrupted with notice).
+	Spot bool `json:"spot"`
 }
 
 // KubernetesCluster represents a Kubernetes cluster.
