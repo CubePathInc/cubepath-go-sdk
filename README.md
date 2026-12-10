@@ -1016,7 +1016,14 @@ if err == nil && spot.Interruption != nil {
 
 page, err := client.Spot().ListInterruptions(ctx, &cubepath.SpotInterruptionOptions{State: cubepath.SpotStateNotified})
 capacity, err := client.Spot().Capacity(ctx, &cubepath.SpotCapacityOptions{Location: "us-mia-1"})
+
+// Interruption history of one server, newest first (even after it was deleted)
+history, err := client.VPS.SpotInterruptions(ctx, vpsID, &cubepath.SpotInterruptionOptions{Limit: 20})
 ```
+
+The state of an interruption is one of the `cubepath.SpotStateNotified`, `SpotStateCompleted`,
+`SpotStateCompletedByCustomer` and `SpotStateCancelled` constants; the risk is `SpotRiskNormal` or
+`SpotRiskElevated`.
 
 To receive the events as a webhook, create a destination with the Object Storage event
 destination calls and subscribe it with a rule:
@@ -1027,7 +1034,15 @@ rule, err := client.Spot().CreateEventRule(ctx, &cubepath.CreateSpotEventRuleReq
     DestinationUUID: destination.UUID,
     Events:          []string{cubepath.SpotEventInterruptionNotice, cubepath.SpotEventInterrupted},
 })
+
+rules, err := client.Spot().ListEventRules(ctx)
+disabled := false
+rule, err = client.Spot().UpdateEventRule(ctx, rule.UUID, &cubepath.UpdateSpotEventRuleRequest{Enabled: &disabled})
+err = client.Spot().DeleteEventRule(ctx, rule.UUID)
 ```
+
+A destination counts the bucket rules in `RulesCount` and the spot rules in `VPSRulesCount`; it
+cannot be deleted while it has live rules of either kind.
 
 Deliveries are signed like the Object Storage events: check them with
 `VerifyStorageEventSignature` on the raw body, then decode a `cubepath.SpotEvent`. They are at
