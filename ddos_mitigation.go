@@ -161,7 +161,14 @@ type DDoSASN struct {
 
 // DDoSProtectionProfileRequest holds the settings of a protection profile.
 //
-// Levels go from 0 (off) to 10. TCPValidationLevel and TCPValidationSymLevel are mutually
+// Levels go from 0 (off) to 10, except UDPValidationLevel: 0 is off, 1 is a per-source UDP
+// limit that only acts while the protected IP is above UDPThresholdPPS (under a UDP attack),
+// and 2 is strict (it also learns the sources seen in normal time and, under attack, drops
+// the first packets of sources it has not seen), only accepted with Always-On mitigation.
+// Both levels need UDPThresholdPPS above 0. UDPSrcPPS is the per-source limit in packets per
+// second, from 100 to 65534 and not above UDPThresholdPPS; leave it nil to keep the stored
+// value of an existing profile, or send 0 to go back to the default (UDPThresholdPPS/4, with
+// a minimum of 100). TCPValidationLevel and TCPValidationSymLevel are mutually
 // exclusive. DefaultAction is 0 (filter), 1 (accept) or 2 (drop). CountryMode, ASNMode and
 // PrefixListMode are 0 (off), 1 (block the listed ones) or 2 (allow only the listed ones).
 // Rate limits must be at least 1. AlwaysOnMitigation and SymmetricRouting (0 or 1) are only
@@ -195,6 +202,7 @@ type DDoSProtectionProfileRequest struct {
 	SynFloodBlockSecs     int  `json:"syn_flood_block_secs"`
 	AlwaysOnMitigation    *int `json:"always_on_mitigation,omitempty"`
 	SymmetricRouting      *int `json:"symmetric_routing,omitempty"`
+	UDPSrcPPS             *int `json:"udp_src_pps,omitempty"`
 }
 
 // DefaultDDoSProtectionProfile returns the settings the API uses for an IP without profile.
@@ -251,6 +259,11 @@ type DDoSProtectionProfile struct {
 	SynFloodBlockSecs     int    `json:"syn_flood_block_secs"`
 	AlwaysOnMitigation    int    `json:"always_on_mitigation"`
 	SymmetricRouting      int    `json:"symmetric_routing"`
+	// UDPSrcPPS is the per-source UDP limit in packets per second; 0 means the default
+	// (UDPThresholdPPS/4, minimum 100).
+	UDPSrcPPS int `json:"udp_src_pps"`
+	// UDPValidationLevel2Allowed is read-only: whether level 2 can be set (needs Always-On).
+	UDPValidationLevel2Allowed bool `json:"udp_validation_level_2_allowed"`
 }
 
 // DDoSFirewallRule is a firewall rule on the scrubbing platform. The rate limit fields are
