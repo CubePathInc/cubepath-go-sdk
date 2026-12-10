@@ -946,6 +946,11 @@ err = client.DDoSMitigation.DeleteFirewallRule(ctx, rules[0].ID)
 // Protection profile: start from the current one and change what you need
 profile := cubepath.DefaultDDoSProtectionProfile()
 profile.CountryMode = 1 // block the listed countries
+// UDP validation: 1 limits each source IP, only while the IP is under a UDP attack;
+// 2 is strict and needs Always-On. Both need UDPThresholdPPS > 0.
+profile.UDPValidationLevel = 1
+srcPPS := 500 // 100-65534, not above UDPThresholdPPS; nil keeps the stored value, 0 = default
+profile.UDPSrcPPS = &srcPPS
 err = client.DDoSMitigation.UpsertProfile(ctx, "203.0.113.10", profile)
 err = client.DDoSMitigation.SetProfileCountries(ctx, "203.0.113.10", []string{"BR"})
 
