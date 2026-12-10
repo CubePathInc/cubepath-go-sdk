@@ -66,6 +66,17 @@ type Client struct {
 	DDoSMitigation   DDoSMitigationService
 	CloudAlerts      CloudAlertService
 	Transcoder       TranscoderService
+
+	spot SpotService
+}
+
+// Spot returns the service of the spot instances: interruption history, capacity and the
+// event rules that send the interruption events to a webhook.
+func (c *Client) Spot() SpotService {
+	if c.spot == nil {
+		c.spot = &spotService{client: c}
+	}
+	return c.spot
 }
 
 // ClientOption is a function that configures a Client.

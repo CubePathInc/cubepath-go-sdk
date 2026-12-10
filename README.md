@@ -1001,6 +1001,39 @@ _, err = client.CloudAlerts.Update(ctx, alert.ID, &cubepath.UpdateCloudAlertRequ
 events, err := client.CloudAlerts.History(ctx, alert.ID, 50)
 ```
 
+### Spot instances
+
+Servers of a spot plan (`plan.Spot`, names ending in `.spot`) can be interrupted when CubePath needs the capacity back. The
+spot block of a server tells you in advance: `vps.Spot.Interruption` is set during the notice
+(the server is deleted at `ActionAt`, at the latest at `HardStopAt`) and `InterruptionRisk` is
+`elevated` when an interruption is more likely soon.
+
+```go
+spot, err := client.VPS.Spot(ctx, vpsID) // 404 when the server is not a spot instance
+if err == nil && spot.Interruption != nil {
+    log.Println("this server will be deleted at", spot.Interruption.ActionAt)
+}
+
+page, err := client.Spot().ListInterruptions(ctx, &cubepath.SpotInterruptionOptions{State: cubepath.SpotStateNotified})
+capacity, err := client.Spot().Capacity(ctx, &cubepath.SpotCapacityOptions{Location: "Miami"})
+```
+
+To receive the events as a webhook, create a destination with the Object Storage event
+destination calls and subscribe it with a rule:
+
+```go
+rule, err := client.Spot().CreateEventRule(ctx, &cubepath.CreateSpotEventRuleRequest{
+    Name:            "failover",
+    DestinationUUID: destination.UUID,
+    Events:          []string{cubepath.SpotEventInterruptionNotice, cubepath.SpotEventInterrupted},
+})
+```
+
+Deliveries are signed like the Object Storage events: check them with
+`VerifyStorageEventSignature` on the raw body, then decode a `cubepath.SpotEvent`. They are at
+least once and may arrive out of order, so trust `Data.Interruption.State` and `CreatedAt`
+rather than the arrival order.
+
 ### Video Transcoder
 
 Jobs read a video from a URL or an S3 compatible bucket and write the outputs to your S3

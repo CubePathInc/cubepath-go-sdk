@@ -41,6 +41,12 @@ type VPSService interface {
 	Backups() VPSBackupService
 	ISOs() VPSISOService
 	AvailabilityGroups() VPSAvailabilityGroupService
+	// Spot returns the spot block of a spot instance: the open interruption notice, if any, and
+	// the interruption risk. It fails with a 404 when the server is not a spot instance.
+	Spot(ctx context.Context, vpsID int) (*VPSSpot, error)
+	// SpotInterruptions returns the interruption history of one server, newest first, even when
+	// the server is already deleted. Project and VPS options of opts are ignored.
+	SpotInterruptions(ctx context.Context, vpsID int, opts *SpotInterruptionOptions) (*SpotInterruptionPage, error)
 }
 
 // VPS represents a VPS instance.
@@ -60,7 +66,9 @@ type VPS struct {
 	Network     *NetworkInfo    `json:"network,omitempty"`
 	SSHKeys     []SSHKey        `json:"ssh_keys"`
 	Protected   bool            `json:"protected"`
-	CreatedAt   time.Time       `json:"created_at"`
+	// Spot is nil when the server is not a spot instance.
+	Spot      *VPSSpot  `json:"spot"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // VPSPlan represents a VPS plan.
@@ -79,6 +87,8 @@ type VPSPlan struct {
 	DiscountLabel         *string  `json:"discount_label,omitempty"`
 	// Status is only set by Plans: 2 orderable, 1 out of stock.
 	Status int `json:"status,omitempty"`
+	// Spot is true for spot plans (gp.*.spot): servers of these plans can be interrupted.
+	Spot bool `json:"spot"`
 }
 
 // VPSPlansResponse represents the plans available per location.
@@ -332,4 +342,26 @@ func (s *vpsService) AvailabilityGroups() VPSAvailabilityGroupService {
 		s.groups = &vpsAvailabilityGroupService{client: s.client}
 	}
 	return s.groups
+}
+
+func (s *vpsService) Spot(ctx context.Context, vpsID int) (*VPSSpot, error) {
+	var out VPSSpot
+	if err := s.client.get(ctx, fmt.Sprintf("/vps/%d/spot", vpsID), &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (s *vpsService) SpotInterruptions(ctx context.Context, vpsID int, opts *SpotInterruptionOptions) (*SpotInterruptionPage, error) {
+	path := fmt.Sprintf("/vps/%d/spot/interruptions", vpsID)
+	if opts != nil {
+		o := *opts
+		o.ProjectID, o.VPSID, o.Since = 0, 0, ""
+		path += o.query()
+	}
+	var out SpotInterruptionPage
+	if err := s.client.get(ctx, path, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }

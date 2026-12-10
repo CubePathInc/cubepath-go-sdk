@@ -47,7 +47,10 @@ type ObjectStorageEventDestination struct {
 	LastFailureAt           *string `json:"last_failure_at"`
 	LastError               *string `json:"last_error"`
 	RulesCount              int     `json:"rules_count"`
-	CreatedAt               *string `json:"created_at"`
+	// VPSRulesCount is the number of live spot event rules of the destination (RulesCount only
+	// counts the bucket rules). A destination with live rules of either kind cannot be deleted.
+	VPSRulesCount int     `json:"vps_rules_count"`
+	CreatedAt     *string `json:"created_at"`
 }
 
 // ObjectStorageEventDestinationSecret is the answer of a create or a secret rotation: the
