@@ -892,7 +892,7 @@ fmt.Println(signed.URL)
 
 ### Managed Databases
 
-Managed MySQL, PostgreSQL and Valkey. Operations run in the background: poll `Get` until the
+Managed MySQL, PostgreSQL, Valkey, ClickHouse and Kafka. Operations run in the background: poll `Get` until the
 status is `active` again (the API answers 409 while another operation is running).
 
 ```go
@@ -921,6 +921,16 @@ _, err = client.ManagedDatabases.Scale(ctx, created.UUID, &cubepath.ScaleManaged
 cfg, err := client.ManagedDatabases.GetConfig(ctx, created.UUID)
 _, err = client.ManagedDatabases.UpdateConfig(ctx, created.UUID, map[string]interface{}{"work_mem": 8192})
 err = client.ManagedDatabases.RotateCredentials(ctx, created.UUID)
+
+// Kafka: topics and ACL rules (ListTopics, CreateTopic, UpdateTopic, DeleteTopic,
+// ListACLs, CreateACL, DeleteACL)
+_, err = client.ManagedDatabases.CreateTopic(ctx, created.UUID, &cubepath.CreateManagedDatabaseTopicRequest{Name: "orders", Partitions: 3})
+_, err = client.ManagedDatabases.CreateACL(ctx, created.UUID, &cubepath.CreateManagedDatabaseACLRequest{
+    UserUUID:         user.UUID,
+    Role:             "producer",
+    TopicPatternType: "literal",
+    TopicPattern:     "orders",
+})
 
 err = client.ManagedDatabases.Delete(ctx, created.UUID)
 ```

@@ -2,6 +2,8 @@ package cubepath
 
 import (
 	"context"
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -128,5 +130,18 @@ func TestManagedDatabaseCredentialsSchemaRegistryURL(t *testing.T) {
 	creds.Endpoints = creds.Endpoints[:1]
 	if got := creds.SchemaRegistryURL(); got != "" {
 		t.Fatalf("expected no schema registry url, got %q", got)
+	}
+}
+
+func TestREADMEManagedDatabasesNamesEveryEngineAndKafkaCalls(t *testing.T) {
+	b, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	readme := string(b)
+	for _, want := range []string{"Managed MySQL, PostgreSQL, Valkey, ClickHouse and Kafka", "ListTopics", "CreateTopic", "UpdateTopic", "DeleteTopic", "ListACLs", "CreateACL", "DeleteACL"} {
+		if !strings.Contains(readme, want) {
+			t.Errorf("README.md does not mention %q", want)
+		}
 	}
 }
