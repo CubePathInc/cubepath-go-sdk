@@ -73,9 +73,6 @@ type Client struct {
 // Spot returns the service of the spot instances: interruption history, capacity and the
 // event rules that send the interruption events to a webhook.
 func (c *Client) Spot() SpotService {
-	if c.spot == nil {
-		c.spot = &spotService{client: c}
-	}
 	return c.spot
 }
 
@@ -189,6 +186,7 @@ func NewClient(apiToken string, opts ...ClientOption) (*Client, error) {
 	c.DDoSMitigation = &ddosMitigationService{client: c}
 	c.CloudAlerts = &cloudAlertService{client: c}
 	c.Transcoder = &transcoderService{client: c}
+	c.spot = &spotService{client: c}
 
 	return c, nil
 }
