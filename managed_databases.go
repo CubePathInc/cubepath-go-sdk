@@ -280,7 +280,8 @@ type ManagedDatabaseScaleResponse struct {
 }
 
 // ManagedDatabaseEndpoint is one address a client connects to. Role is "primary", "read",
-// "bootstrap" (Kafka: the address that finds the brokers) or "broker" (Kafka: one server).
+// "bootstrap" (Kafka: the address that finds the brokers), "broker" (Kafka: one server) or
+// "schema_registry" (Kafka: the Schema Registry, same user and password as Kafka).
 // Protocol is "mysql", "postgresql", "redis", "clickhouse-native", "https" or "kafka".
 type ManagedDatabaseEndpoint struct {
 	Name     string `json:"name"`
@@ -304,6 +305,18 @@ type ManagedDatabaseCredentials struct {
 	URI               string                    `json:"uri"`
 	Endpoints         []ManagedDatabaseEndpoint `json:"endpoints"`
 	ConnectionOptions map[string]string         `json:"connection_options"`
+}
+
+// SchemaRegistryURL returns the https URL of the Schema Registry (Kafka), built from the
+// endpoint with role "schema_registry". It is empty when the engine has none. The user
+// and password are the ones of the credentials (HTTP Basic).
+func (c *ManagedDatabaseCredentials) SchemaRegistryURL() string {
+	for _, e := range c.Endpoints {
+		if e.Role == "schema_registry" {
+			return fmt.Sprintf("https://%s:%d", e.Host, e.Port)
+		}
+	}
+	return ""
 }
 
 // ManagedDatabaseConfigParam describes one tunable parameter. Min and Max are set for
@@ -464,6 +477,7 @@ type ManagedDatabaseEngineFeatures struct {
 	Failovers            bool     `json:"failovers"`
 	Switchover           bool     `json:"switchover"`
 	AllowedCIDRs         bool     `json:"allowed_cidrs"`
+	SchemaRegistry       bool     `json:"schema_registry"`
 }
 
 // ManagedDatabaseEngineBackupRetention is the range of days backups are kept for an engine.

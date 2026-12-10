@@ -19,14 +19,14 @@ func TestManagedDatabaseCredentialsDecodeEndpoints(t *testing.T) {
 
 func TestManagedDatabaseEnginesDecode(t *testing.T) {
 	var rec recorded
-	c := newTestClient(t, 200, `[{"engine":"kafka","label":"Apache Kafka","versions":["4.0"],"default_version":"4.0","topology":"kraft","model":"leaderless","node_counts":[1,3],"default_port":9093,"endpoints":[{"name":"broker-<ordinal>","role":"broker","protocol":"kafka","port":9093,"tls":true}],"connection_options":{"security_protocol":"SASL_SSL"},"features":{"databases":false,"topics":true,"acls":true,"user_levels":null,"backups":true,"point_in_time":true,"point_in_time_precision":"5 minutes","restore_topics":true,"read_host":false,"failovers":false,"switchover":false,"allowed_cidrs":true},"backup_retention":{"min":1,"max":25,"default":7},"config":{"num_partitions":{"type":"int","default":3,"min":1,"max":null,"max_from_plan":"vcpu","requires_restart":false,"description":"d"}},"object_types":["user","topic","acl"],"alert_metrics":["lag_max"]}]`, &rec)
+	c := newTestClient(t, 200, `[{"engine":"kafka","label":"Apache Kafka","versions":["4.0"],"default_version":"4.0","topology":"kraft","model":"leaderless","node_counts":[1,3],"default_port":9093,"endpoints":[{"name":"broker-<ordinal>","role":"broker","protocol":"kafka","port":9093,"tls":true}],"connection_options":{"security_protocol":"SASL_SSL"},"features":{"databases":false,"topics":true,"acls":true,"user_levels":null,"backups":true,"point_in_time":true,"point_in_time_precision":"5 minutes","restore_topics":true,"read_host":false,"failovers":false,"switchover":false,"allowed_cidrs":true,"schema_registry":true},"backup_retention":{"min":1,"max":25,"default":7},"config":{"num_partitions":{"type":"int","default":3,"min":1,"max":null,"max_from_plan":"vcpu","requires_restart":false,"description":"d"}},"object_types":["user","topic","acl"],"alert_metrics":["lag_max"]}]`, &rec)
 	engines, err := c.ManagedDatabases.ListEngines(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	e := engines[0]
 	if e.Model != "leaderless" || len(e.NodeCounts) != 2 || !e.Features.Topics || e.Features.UserLevels != nil || *e.Features.PointInTimePrecision != "5 minutes" ||
-		e.BackupRetention.Max != 25 || *e.Config["num_partitions"].MaxFromPlan != "vcpu" || e.Endpoints[0].Name != "broker-<ordinal>" || e.ObjectTypes[2] != "acl" {
+		!e.Features.SchemaRegistry || e.BackupRetention.Max != 25 || *e.Config["num_partitions"].MaxFromPlan != "vcpu" || e.Endpoints[0].Name != "broker-<ordinal>" || e.ObjectTypes[2] != "acl" {
 		t.Fatalf("decoded %+v", e)
 	}
 }
@@ -112,5 +112,21 @@ func TestManagedDatabaseRequestValidation(t *testing.T) {
 	}
 	if rec.Method != "" {
 		t.Fatalf("a request was sent: %+v", rec)
+	}
+}
+
+func TestManagedDatabaseCredentialsSchemaRegistryURL(t *testing.T) {
+	var rec recorded
+	c := newTestClient(t, 200, `{"host":"k1.example","read_host":null,"port":9092,"username":"admin","password":"x","uri":"k1.example:9092","endpoints":[{"name":"bootstrap","role":"bootstrap","protocol":"kafka","host":"k1.example","port":9092,"tls":true},{"name":"schema-registry","role":"schema_registry","protocol":"https","host":"k1.example","port":8081,"tls":true}],"connection_options":{}}`, &rec)
+	creds, err := c.ManagedDatabases.GetCredentials(context.Background(), "m1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := creds.SchemaRegistryURL(); got != "https://k1.example:8081" {
+		t.Fatalf("schema registry url %q", got)
+	}
+	creds.Endpoints = creds.Endpoints[:1]
+	if got := creds.SchemaRegistryURL(); got != "" {
+		t.Fatalf("expected no schema registry url, got %q", got)
 	}
 }
