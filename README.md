@@ -1015,7 +1015,7 @@ if err == nil && spot.Interruption != nil {
 }
 
 page, err := client.Spot().ListInterruptions(ctx, &cubepath.SpotInterruptionOptions{State: cubepath.SpotStateNotified})
-capacity, err := client.Spot().Capacity(ctx, &cubepath.SpotCapacityOptions{Location: "Miami"})
+capacity, err := client.Spot().Capacity(ctx, &cubepath.SpotCapacityOptions{Location: "us-mia-1"})
 ```
 
 To receive the events as a webhook, create a destination with the Object Storage event

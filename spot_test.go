@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-const spotNoticeJSON = `{"id":"evt_6f1c2a0e8b1d4c639e1f0a5b7d3c9e11","type":"vps.spot.interruption_notice","created_at":"2026-12-10T10:00:00Z","data":{"vps_id":12345,"vps_name":"worker-7","project_id":7,"plan_name":"gp.small.spot","location":"Miami","kubernetes":null,"interruption":{"id":"6f1c2a0e-8b1d-4c63-9e1f-0a5b7d3c9e11","action":"delete","state":"notified","notice_at":"2026-12-10T10:00:00Z","action_at":"2026-12-10T10:02:00Z","hard_stop_at":"2026-12-10T10:02:30Z","completed_at":null}},"delivery":{"id":"dlv_1","attempt":2}}`
+const spotNoticeJSON = `{"id":"evt_6f1c2a0e8b1d4c639e1f0a5b7d3c9e11","type":"vps.spot.interruption_notice","created_at":"2026-12-10T10:00:00Z","data":{"vps_id":12345,"vps_name":"worker-7","project_id":7,"plan_name":"gp.small.spot","location":"us-mia-1","kubernetes":null,"interruption":{"id":"6f1c2a0e-8b1d-4c63-9e1f-0a5b7d3c9e11","action":"delete","state":"notified","notice_at":"2026-12-10T10:00:00Z","action_at":"2026-12-10T10:02:00Z","hard_stop_at":"2026-12-10T10:02:30Z","completed_at":null}},"delivery":{"id":"dlv_1","attempt":2}}`
 
 func TestSpotPlanAndVPSBlock(t *testing.T) {
 	var rec recorded
@@ -42,7 +42,7 @@ func TestVPSSpotRoutes(t *testing.T) {
 		t.Fatalf("got %+v %+v", rec, out)
 	}
 
-	c = newTestClient(t, 200, `{"interruptions":[{"id":"u1","vps_id":12345,"vps_name":"w","plan_name":"gp.small.spot","location":"Miami","project_id":7,"kubernetes":{"cluster_uuid":"c","pool_uuid":"p"},"action":"delete","state":"completed","notice_at":"a","action_at":"b","hard_stop_at":"c","completed_at":"d"}],"next_before":"x"}`, &rec)
+	c = newTestClient(t, 200, `{"interruptions":[{"id":"u1","vps_id":12345,"vps_name":"w","plan_name":"gp.small.spot","location":"us-mia-1","project_id":7,"kubernetes":{"cluster_uuid":"c","pool_uuid":"p"},"action":"delete","state":"completed","notice_at":"a","action_at":"b","hard_stop_at":"c","completed_at":"d"}],"next_before":"x"}`, &rec)
 	page, err := c.VPS.SpotInterruptions(context.Background(), 12345, &SpotInterruptionOptions{State: SpotStateCompleted, Limit: 10, Before: "2026-12-10T10:00:00Z", ProjectID: 9, VPSID: 3})
 	if err != nil {
 		t.Fatal(err)
@@ -72,13 +72,13 @@ func TestSpotService(t *testing.T) {
 		t.Fatalf("got %+v", rec)
 	}
 
-	c = newTestClient(t, 200, `{"generated_at":"g","window_days":30,"plans":[{"plan_name":"gp.small.spot","location":"Miami","available":true,"interruptions_30d":3,"instance_months_30d":412.5,"interruption_rate_30d":0.0073,"interruption_band":"<5%"}]}`, &rec)
-	capa, err := c.Spot().Capacity(ctx, &SpotCapacityOptions{Location: "Miami", PlanName: "gp.small.spot"})
+	c = newTestClient(t, 200, `{"generated_at":"g","window_days":30,"plans":[{"plan_name":"gp.small.spot","location":"us-mia-1","available":true,"interruptions_30d":3,"instance_months_30d":412.5,"interruption_rate_30d":0.0073,"interruption_band":"<5%"}]}`, &rec)
+	capa, err := c.Spot().Capacity(ctx, &SpotCapacityOptions{Location: "us-mia-1", PlanName: "gp.small.spot"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	p := capa.Plans[0]
-	if rec.Path != "/spot/capacity" || rec.Query != "location=Miami&plan_name=gp.small.spot" || capa.WindowDays != 30 ||
+	if rec.Path != "/spot/capacity" || rec.Query != "location=us-mia-1&plan_name=gp.small.spot" || capa.WindowDays != 30 ||
 		!p.Available || p.Interruptions30d != 3 || p.InstanceMonths30d != 412.5 || p.InterruptionBand != "<5%" {
 		t.Fatalf("got %+v %+v", rec, capa)
 	}
@@ -139,7 +139,7 @@ func TestSpotEventDecodeAndSignature(t *testing.T) {
 	}
 
 	var risk SpotEvent
-	if err := json.Unmarshal([]byte(`{"id":"evt_1","type":"vps.spot.interruption_risk","created_at":"t","data":{"vps_id":1,"vps_name":"n","project_id":7,"plan_name":"p","location":"Miami","kubernetes":{"cluster_uuid":"c","pool_uuid":"p"},"risk":{"level":"elevated","since":"s"}}}`), &risk); err != nil {
+	if err := json.Unmarshal([]byte(`{"id":"evt_1","type":"vps.spot.interruption_risk","created_at":"t","data":{"vps_id":1,"vps_name":"n","project_id":7,"plan_name":"p","location":"us-mia-1","kubernetes":{"cluster_uuid":"c","pool_uuid":"p"},"risk":{"level":"elevated","since":"s"}}}`), &risk); err != nil {
 		t.Fatal(err)
 	}
 	if risk.Data.Interruption != nil || risk.Data.Risk == nil || risk.Data.Risk.Level != SpotRiskElevated || risk.Data.Kubernetes == nil {
@@ -170,7 +170,7 @@ func TestEventDestinationVPSRulesCount(t *testing.T) {
 }
 
 func TestSpotDecodeInterruptedCancelledAndEscape(t *testing.T) {
-	const base = `{"id":"evt_2","type":"%s","created_at":"2026-12-10T10:02:10Z","data":{"vps_id":12345,"vps_name":"worker-7","project_id":7,"plan_name":"gp.small.spot","location":"Miami","kubernetes":null,"interruption":{"id":"6f1c2a0e-8b1d-4c63-9e1f-0a5b7d3c9e11","action":"delete","state":"%s","notice_at":"2026-12-10T10:00:00Z","action_at":"2026-12-10T10:02:00Z","hard_stop_at":"2026-12-10T10:02:30Z","completed_at":"2026-12-10T10:02:10Z"}}}`
+	const base = `{"id":"evt_2","type":"%s","created_at":"2026-12-10T10:02:10Z","data":{"vps_id":12345,"vps_name":"worker-7","project_id":7,"plan_name":"gp.small.spot","location":"us-mia-1","kubernetes":null,"interruption":{"id":"6f1c2a0e-8b1d-4c63-9e1f-0a5b7d3c9e11","action":"delete","state":"%s","notice_at":"2026-12-10T10:00:00Z","action_at":"2026-12-10T10:02:00Z","hard_stop_at":"2026-12-10T10:02:30Z","completed_at":"2026-12-10T10:02:10Z"}}}`
 	for _, tc := range []struct{ typ, state string }{
 		{"vps.spot.interrupted", SpotStateCompleted},
 		{"vps.spot.interrupted", SpotStateCompletedByCustomer},
@@ -199,5 +199,23 @@ func TestSpotDecodeInterruptedCancelledAndEscape(t *testing.T) {
 	}
 	if err := c.Spot().DeleteEventRule(context.Background(), "a/b c"); err != nil || uri != "/spot/event-rules/a%2Fb%20c" {
 		t.Fatalf("uri %q err %v", uri, err)
+	}
+}
+
+func TestSpotProjectIDNullAndKubernetesPlanSpot(t *testing.T) {
+	var it SpotInterruption
+	if err := json.Unmarshal([]byte(`{"id":"u","vps_id":1,"project_id":null}`), &it); err != nil || it.ProjectID != nil {
+		t.Fatalf("null project_id: %v %+v", err, it)
+	}
+	if err := json.Unmarshal([]byte(`{"id":"u","vps_id":1,"project_id":7}`), &it); err != nil || it.ProjectID == nil || *it.ProjectID != 7 {
+		t.Fatalf("project_id: %v %+v", err, it)
+	}
+	var d SpotEventData
+	if err := json.Unmarshal([]byte(`{"vps_id":1,"project_id":null}`), &d); err != nil || d.ProjectID != nil {
+		t.Fatalf("event null project_id: %v %+v", err, d)
+	}
+	var p KubernetesPlan
+	if err := json.Unmarshal([]byte(`{"id":1,"name":"gp.small.spot","spot":true}`), &p); err != nil || !p.Spot {
+		t.Fatalf("kubernetes plan spot: %v %+v", err, p)
 	}
 }
