@@ -21,7 +21,7 @@ const (
 	DefaultBaseURL = "https://api.cubepath.com"
 
 	// Version is the SDK version.
-	Version = "0.14.0"
+	Version = "0.15.0"
 
 	defaultUserAgent = "cubepath-sdk-go/" + Version
 )
