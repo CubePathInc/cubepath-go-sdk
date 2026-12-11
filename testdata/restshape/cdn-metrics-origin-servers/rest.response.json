@@ -15,7 +15,7 @@
       "health_detail": null,
       "health_changed_at": null,
       "origin_requests": 120000,
-      "share_pct": 71.43,
+      "share_pct": 71.4,
       "failed": 1000,
       "status_4xx": 2100,
       "status_5xx": 600,
@@ -24,7 +24,7 @@
       "response_time_p50_ms": 46.0,
       "response_time_p95_ms": 200.0,
       "total_time_p95_ms": 600.0,
-      "last_seen": "2026-12-01T09:39:50.000Z"
+      "last_seen": "2026-12-01T09:39:50Z"
     },
     {
       "server": "https://origin2.shop.example:443",
@@ -38,7 +38,7 @@
       "health_detail": null,
       "health_changed_at": null,
       "origin_requests": 48000,
-      "share_pct": 28.57,
+      "share_pct": 28.6,
       "failed": 500,
       "status_4xx": 1000,
       "status_5xx": 300,
@@ -47,7 +47,7 @@
       "response_time_p50_ms": 52.0,
       "response_time_p95_ms": 230.0,
       "total_time_p95_ms": 650.0,
-      "last_seen": "2026-12-01T09:39:45.000Z"
+      "last_seen": "2026-12-01T09:39:45Z"
     }
   ]
 }

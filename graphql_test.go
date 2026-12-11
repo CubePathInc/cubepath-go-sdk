@@ -323,6 +323,106 @@ func TestObjectStorageUsageVariables(t *testing.T) {
 	}
 }
 
+// The report that is a breakdown of one filter does not take that filter, as the REST routes did (C01).
+func TestCDNMetricsOwnBreakdownFilterIsDropped(t *testing.T) {
+	all := &CDNMetricsParams{Country: "es", Status: "200", StatusRange: "2xx", ASN: "1", CacheStatus: "hit", PathPrefix: "/a"}
+	keys := func(r *cdnReport) map[string]bool {
+		_, vars, _, err := cdnQuery(r, "z", all)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, _ := vars["filter"].(map[string]interface{})
+		got := map[string]bool{}
+		for k := range f {
+			got[k] = true
+		}
+		return got
+	}
+	cases := map[string][]string{
+		CDNMetricStatusCodes:     {"statuses", "statusRange"},
+		CDNMetricStatusSeries:    {"statuses", "statusRange"},
+		CDNMetricTopCountries:    {"countries"},
+		CDNMetricTopASN:          {"asns"},
+		CDNMetricTopCachedURLs:   {"cacheStatus"},
+		CDNMetricTopUncachedURLs: {"cacheStatus"},
+		CDNMetricBlocked:         {"statuses", "statusRange", "cacheStatus"},
+	}
+	for metric, dropped := range cases {
+		got := keys(cdnReports[metric])
+		for _, k := range dropped {
+			if got[k] {
+				t.Errorf("%s still sends %s", metric, k)
+			}
+		}
+		if !got["pathPrefix"] {
+			t.Errorf("%s lost the filters it does take: %v", metric, got)
+		}
+	}
+	// The summary takes every filter.
+	if got := keys(cdnReports[CDNMetricSummary]); !got["countries"] || !got["asns"] || !got["statuses"] || !got["cacheStatus"] {
+		t.Errorf("summary filter %v", got)
+	}
+	// Dropping status does not let the status range through.
+	if got := keys(cdnReports[CDNMetricStatusCodes]); got["statusRange"] || got["statuses"] || !got["countries"] || !got["asns"] || !got["cacheStatus"] {
+		t.Errorf("status-codes filter %v", got)
+	}
+}
+
+// With no answered attempt the latencies are null, the share has one decimal and last_seen has no milliseconds (C04).
+func TestCDNOriginReportsFollowTheRESTShape(t *testing.T) {
+	_, c := newFakeAPI(t, constGraphQL(`{"data":{"cdnOriginSummary":{"originRequests":4,"answered":0,"failed":4,"status2xx":0,"status3xx":0,"status4xx":0,"status5xx":0,"bytesRead":0,"p50Ms":0,"p95Ms":0,"p99Ms":0,"totalP95Ms":0,"edgeIncluded":false,"edgeRequests":0,"edgeBytes":0}}}`))
+	raw, err := c.CDN.GetMetrics(context.Background(), "z1", CDNMetricOrigin, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]interface{}
+	_ = json.Unmarshal(raw, &m)
+	for _, k := range []string{"response_time_p50_ms", "response_time_p95_ms", "response_time_p99_ms", "total_time_p95_ms"} {
+		if v, ok := m[k]; !ok || v != nil {
+			t.Errorf("origin %s = %v, want null", k, v)
+		}
+	}
+
+	servers := `{"data":{"cdnOriginServers":[` +
+		`{"server":"a","originRequests":2,"answered":0,"failed":2,"status4xx":0,"status5xx":0,"bytesRead":0,"p50Ms":0,"p95Ms":0,"totalP95Ms":0,"lastSeenMs":0},` +
+		`{"server":"b","originRequests":1,"answered":1,"failed":0,"status4xx":0,"status5xx":0,"bytesRead":9,"p50Ms":12.345,"p95Ms":20,"totalP95Ms":30,"lastSeenMs":1764581990123}]}}`
+	_, c = newFakeAPI(t, constGraphQL(servers))
+	raw, err = c.CDN.GetMetrics(context.Background(), "z1", CDNMetricOriginServers, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s struct {
+		Data []map[string]interface{} `json:"data"`
+	}
+	_ = json.Unmarshal(raw, &s)
+	a, b := s.Data[0], s.Data[1]
+	if a["response_time_p50_ms"] != nil || a["response_time_p95_ms"] != nil || a["total_time_p95_ms"] != nil || a["last_seen"] != nil {
+		t.Errorf("silent server: %v", a)
+	}
+	if a["share_pct"] != 66.7 || b["share_pct"] != 33.3 {
+		t.Errorf("share_pct %v %v, want 66.7 and 33.3", a["share_pct"], b["share_pct"])
+	}
+	if b["last_seen"] != "2025-12-01T09:39:50Z" || b["response_time_p50_ms"] != 12.35 {
+		t.Errorf("answered server: %v", b)
+	}
+
+	series := `{"data":{"cdnOriginSeries":[{"ts":"2026-12-01 09:00:00","originRequests":1,"answered":0,"failed":1,"status5xx":0,"p50Ms":0,"p95Ms":0,"p99Ms":0}]}}`
+	_, c = newFakeAPI(t, constGraphQL(series))
+	raw, err = c.CDN.GetMetrics(context.Background(), "z1", CDNMetricOriginTimeseries, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ts struct {
+		Data []map[string]interface{} `json:"data"`
+	}
+	_ = json.Unmarshal(raw, &ts)
+	for _, k := range []string{"response_time_p50_ms", "response_time_p95_ms", "response_time_p99_ms"} {
+		if v, ok := ts.Data[0][k]; !ok || v != nil {
+			t.Errorf("series %s = %v, want null", k, v)
+		}
+	}
+}
+
 // The window is read to the exact microsecond: the end second is rounded up in the query and the packets outside
 // the window are dropped (C16).
 func TestDDoSWindowEndsAtTheExactInstant(t *testing.T) {

@@ -37,12 +37,20 @@ type cdnReport struct {
 	interval bool
 	limit    bool
 	filter   bool
-	convert  func(call cdnCall, data json.RawMessage) (map[string]interface{}, error)
+	// omit lists the filters the REST route did not take, because they are the report's own breakdown.
+	omit    []string
+	convert func(call cdnCall, data json.RawMessage) (map[string]interface{}, error)
 }
 
 const (
 	cdnDefaultMinutes  = 60
 	cdnDefaultInterval = 60
+)
+
+// Filters a report leaves out because they are its own breakdown (the REST routes dropped them).
+var (
+	cdnStatusFilters = []string{"status", "status_range"}
+	cdnBlockedOmits  = []string{"status", "status_range", "cache_status"}
 )
 
 var cdnReports = map[string]*cdnReport{
@@ -67,12 +75,12 @@ var cdnReports = map[string]*cdnReport{
 		convert:   convertCDNCache,
 	},
 	CDNMetricStatusCodes: {
-		op: "CdnMetricsStatusCodes", field: "cdnStatusCodes", filter: true,
+		op: "CdnMetricsStatusCodes", field: "cdnStatusCodes", filter: true, omit: cdnStatusFilters,
 		selection: "status2xx status3xx status4xx status5xx blocked",
 		convert:   convertCDNStatusCodes,
 	},
 	CDNMetricStatusSeries: {
-		op: "CdnMetricsStatusSeries", field: "cdnStatusSeries", interval: true, filter: true,
+		op: "CdnMetricsStatusSeries", field: "cdnStatusSeries", interval: true, filter: true, omit: cdnStatusFilters,
 		selection: "ts status2xx status3xx status4xx status5xx blocked",
 		convert: convertCDNRows(true, true, true, []string{"ts", "timestamp"},
 			[]string{"status2xx", "status_2xx"}, []string{"status3xx", "status_3xx"}, []string{"status4xx", "status_4xx"},
@@ -84,12 +92,12 @@ var cdnReports = map[string]*cdnReport{
 		convert:   convertCDNRows(true, false, false, []string{"url", "url"}, []string{"requests", "requests"}, []string{"bandwidth", "bandwidth"}),
 	},
 	CDNMetricTopCountries: {
-		op: "CdnMetricsTopCountries", field: "cdnTopCountries", limit: true, filter: true,
+		op: "CdnMetricsTopCountries", field: "cdnTopCountries", limit: true, filter: true, omit: []string{"country"},
 		selection: "country requests bandwidth",
 		convert:   convertCDNTopCountries,
 	},
 	CDNMetricTopASN: {
-		op: "CdnMetricsTopAsn", field: "cdnTopAsns", limit: true, filter: true,
+		op: "CdnMetricsTopAsn", field: "cdnTopAsns", limit: true, filter: true, omit: []string{"asn"},
 		selection: "asn organization requests bandwidth",
 		convert: convertCDNRows(true, false, false, []string{"asn", "asn"}, []string{"organization", "asn_name"},
 			[]string{"requests", "requests"}, []string{"bandwidth", "bandwidth"}),
@@ -106,7 +114,7 @@ var cdnReports = map[string]*cdnReport{
 			[]string{"userAgent", "user_agent_sample"}),
 	},
 	CDNMetricBlocked: {
-		op: "CdnMetricsBlocked", field: "cdnBlocked", filter: true,
+		op: "CdnMetricsBlocked", field: "cdnBlocked", filter: true, omit: cdnBlockedOmits,
 		selection: "reason requests",
 		convert:   convertCDNRows(true, false, false, []string{"reason", "reason"}, []string{"requests", "requests"}),
 	},
@@ -137,13 +145,13 @@ var cdnReports = map[string]*cdnReport{
 			[]string{"bandwidth", "bandwidth"}),
 	},
 	CDNMetricTopCachedURLs: {
-		op: "CdnMetricsTopCachedUrls", field: "cdnTopCachedUrls", limit: true, filter: true,
+		op: "CdnMetricsTopCachedUrls", field: "cdnTopCachedUrls", limit: true, filter: true, omit: []string{"cache_status"},
 		selection: "url requests bandwidth totalRequests hitRate",
 		convert: convertCDNRows(true, false, false, []string{"url", "url"}, []string{"requests", "requests"},
 			[]string{"bandwidth", "bandwidth"}, []string{"totalRequests", "total_requests"}, []string{"hitRate", "hit_rate"}),
 	},
 	CDNMetricTopUncachedURLs: {
-		op: "CdnMetricsTopUncachedUrls", field: "cdnTopUncachedUrls", limit: true, filter: true,
+		op: "CdnMetricsTopUncachedUrls", field: "cdnTopUncachedUrls", limit: true, filter: true, omit: []string{"cache_status"},
 		selection: "url requests bandwidth totalRequests hitRate",
 		convert: convertCDNRows(true, false, false, []string{"url", "url"}, []string{"requests", "requests"},
 			[]string{"bandwidth", "bandwidth"}, []string{"totalRequests", "total_requests"}, []string{"hitRate", "hit_rate"}),
@@ -214,7 +222,7 @@ func cdnQuery(r *cdnReport, zoneUUID string, p *CDNMetricsParams) (string, map[s
 		args = append(args, "limit: $limit")
 	}
 	if p != nil && r.filter {
-		f, err := cdnFilter(p)
+		f, err := cdnFilter(p, r.omit)
 		if err != nil {
 			return "", nil, call, err
 		}
@@ -233,9 +241,18 @@ func badParam(format string, a ...interface{}) error {
 }
 
 // cdnFilter turns the filters of CDNMetricsParams into the CdnFilter input. Status wins over StatusRange.
-func cdnFilter(p *CDNMetricsParams) (map[string]interface{}, error) {
+// The names in omit are the REST parameter names the report does not take.
+func cdnFilter(p *CDNMetricsParams, omit []string) (map[string]interface{}, error) {
 	f := map[string]interface{}{}
-	if p.Country != "" {
+	skip := func(name string) bool {
+		for _, o := range omit {
+			if o == name {
+				return true
+			}
+		}
+		return false
+	}
+	if p.Country != "" && !skip("country") {
 		var out []string
 		for _, c := range strings.Split(p.Country, ",") {
 			if c = strings.ToUpper(strings.TrimSpace(c)); c != "" {
@@ -261,7 +278,7 @@ func cdnFilter(p *CDNMetricsParams) (map[string]interface{}, error) {
 		}
 		return out, nil
 	}
-	if p.ASN != "" {
+	if p.ASN != "" && !skip("asn") {
 		asns, err := intList("asn", p.ASN)
 		if err != nil {
 			return nil, err
@@ -270,7 +287,7 @@ func cdnFilter(p *CDNMetricsParams) (map[string]interface{}, error) {
 			f["asns"] = asns
 		}
 	}
-	if p.Status != "" {
+	if p.Status != "" && !skip("status") {
 		st, err := intList("status", p.Status)
 		if err != nil {
 			return nil, err
@@ -278,7 +295,7 @@ func cdnFilter(p *CDNMetricsParams) (map[string]interface{}, error) {
 		if len(st) > 0 {
 			f["statuses"] = st
 		}
-	} else if p.StatusRange != "" {
+	} else if p.StatusRange != "" && !skip("status_range") {
 		r := strings.ToLower(strings.TrimSpace(p.StatusRange))
 		if len(r) != 3 || r[1:] != "xx" || r[0] < '1' || r[0] > '5' {
 			return nil, badParam("status_range: %q is not one of 1xx to 5xx", p.StatusRange)
@@ -286,7 +303,7 @@ func cdnFilter(p *CDNMetricsParams) (map[string]interface{}, error) {
 		lo := int(r[0]-'0') * 100
 		f["statusRange"] = map[string]int{"min": lo, "max": lo + 100}
 	}
-	if p.CacheStatus != "" {
+	if p.CacheStatus != "" && !skip("cache_status") {
 		f["cacheStatus"] = strings.ToUpper(p.CacheStatus)
 	}
 	if p.DeviceType != "" {
@@ -575,6 +592,23 @@ func offload(origin, edge int64) interface{} {
 	return round(math.Min(math.Max(100-float64(origin)*100/float64(edge), 0), 100), 1)
 }
 
+// originMs is a latency in ms rounded to two decimals; nil when no attempt got an answer, as REST returned it
+// (GraphQL answers 0 there, and 0 ms would be a lie).
+func originMs(row cdnRow, key string) interface{} {
+	if numInt(row["answered"]) == 0 {
+		return nil
+	}
+	n, ok := row[key].(json.Number)
+	if !ok {
+		return row[key]
+	}
+	f, err := n.Float64()
+	if err != nil {
+		return row[key]
+	}
+	return round(f, 2)
+}
+
 func convertCDNOrigin(call cdnCall, raw json.RawMessage) (map[string]interface{}, error) {
 	row, err := decodeRow(raw)
 	if err != nil {
@@ -589,10 +623,14 @@ func convertCDNOrigin(call cdnCall, raw json.RawMessage) (map[string]interface{}
 	for _, p := range [][2]string{
 		{"originRequests", "origin_requests"}, {"answered", "answered"}, {"failed", "failed"}, {"status2xx", "status_2xx"},
 		{"status3xx", "status_3xx"}, {"status4xx", "status_4xx"}, {"status5xx", "status_5xx"}, {"bytesRead", "bytes_from_origin"},
+	} {
+		out[p[1]] = row[p[0]]
+	}
+	for _, p := range [][2]string{
 		{"p50Ms", "response_time_p50_ms"}, {"p95Ms", "response_time_p95_ms"}, {"p99Ms", "response_time_p99_ms"},
 		{"totalP95Ms", "total_time_p95_ms"},
 	} {
-		out[p[1]] = row[p[0]]
+		out[p[1]] = originMs(row, p[0])
 	}
 	out["error_rate"] = errorRate
 	out["edge_requests"], out["edge_bytes_sent"] = nil, nil
@@ -603,6 +641,14 @@ func convertCDNOrigin(call cdnCall, raw json.RawMessage) (map[string]interface{}
 		out["offload_bytes_pct"] = offload(numInt(row["bytesRead"]), numInt(row["edgeBytes"]))
 	}
 	return out, nil
+}
+
+// isoSeconds is a Unix-ms instant as REST wrote it, without milliseconds; nil when there is none.
+func isoSeconds(ms int64) interface{} {
+	if ms == 0 {
+		return nil
+	}
+	return time.UnixMilli(ms).UTC().Format("2006-01-02T15:04:05Z")
 }
 
 // convertCDNOriginServers adds the share and error rate the REST route computed. The origin name, health and
@@ -621,7 +667,7 @@ func convertCDNOriginServers(call cdnCall, raw json.RawMessage) (map[string]inte
 		requests := numInt(r["originRequests"])
 		share, errRate := 0.0, 0.0
 		if total > 0 {
-			share = round(float64(requests)*100/float64(total), 2)
+			share = round(float64(requests)*100/float64(total), 1)
 		}
 		if requests > 0 {
 			errRate = round(float64(numInt(r["failed"])+numInt(r["status5xx"]))*100/float64(requests), 2)
@@ -631,9 +677,8 @@ func convertCDNOriginServers(call cdnCall, raw json.RawMessage) (map[string]inte
 			"priority": nil, "weight": nil, "health_status": nil, "health_detail": nil, "health_changed_at": nil,
 			"origin_requests": r["originRequests"], "share_pct": share, "failed": r["failed"],
 			"status_4xx": r["status4xx"], "status_5xx": r["status5xx"], "error_rate": errRate,
-			"bytes_from_origin": r["bytesRead"], "response_time_p50_ms": r["p50Ms"], "response_time_p95_ms": r["p95Ms"],
-			"total_time_p95_ms": r["totalP95Ms"],
-			"last_seen":         time.UnixMilli(numInt(r["lastSeenMs"])).UTC().Format("2006-01-02T15:04:05.000Z"),
+			"bytes_from_origin": r["bytesRead"], "response_time_p50_ms": originMs(r, "p50Ms"), "response_time_p95_ms": originMs(r, "p95Ms"),
+			"total_time_p95_ms": originMs(r, "totalP95Ms"), "last_seen": isoSeconds(numInt(r["lastSeenMs"])),
 		})
 	}
 	out := call.envelope(false)
@@ -650,8 +695,8 @@ func convertCDNOriginSeries(call cdnCall, raw json.RawMessage) (map[string]inter
 	for _, r := range rows {
 		data = append(data, cdnRow{
 			"timestamp": restBucket(r["ts"]), "origin_requests": r["originRequests"], "failed": r["failed"],
-			"status_5xx": r["status5xx"], "response_time_p50_ms": r["p50Ms"], "response_time_p95_ms": r["p95Ms"],
-			"response_time_p99_ms": r["p99Ms"],
+			"status_5xx": r["status5xx"], "response_time_p50_ms": originMs(r, "p50Ms"), "response_time_p95_ms": originMs(r, "p95Ms"),
+			"response_time_p99_ms": originMs(r, "p99Ms"),
 		})
 	}
 	// The REST route echoed the zone and the bucket size only.
