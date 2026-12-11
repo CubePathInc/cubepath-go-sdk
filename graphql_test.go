@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -319,5 +320,39 @@ func TestObjectStorageUsageVariables(t *testing.T) {
 	}
 	if u.MetricsAvailable || u.Tiers[0].StorageGiBMonth != nil || u.Tiers[0].FreeTier["egress_gb"].Included != 5 || u.Tiers[0].FreeTier["egress_gb"].Used != nil || len(u.Buckets) != 0 {
 		t.Errorf("decoded %+v", u)
+	}
+}
+
+// The window is read to the exact microsecond: the end second is rounded up in the query and the packets outside
+// the window are dropped (C16).
+func TestDDoSWindowEndsAtTheExactInstant(t *testing.T) {
+	start := time.Unix(100, 500_000_000)
+	end := time.Unix(160, 250_000_000)
+	pkt := func(us int64) string {
+		return `{"tsUs":` + strconv.FormatInt(us, 10) + `,"node":null,"srcIp":"198.51.100.1","dstIp":"192.0.2.1","srcCountry":"","srcPort":1,"dstPort":2,"protocol":"UDP","mitigationName":null,"isDrop":false,"packetLen":10,"ttl":5,"sampleRate":null,"tcpFlags":null,"icmpType":null,"icmpCode":null,"payloadLen":null,"payload":null}`
+	}
+	// before the start, at the start, inside, at the end, past the end.
+	resp := `{"data":{"ddosTrafficCapture":[` + strings.Join([]string{
+		pkt(100_499_999), pkt(100_500_000), pkt(130_000_000), pkt(160_250_000), pkt(160_250_001)}, ",") + `]}}`
+	api, c := newFakeAPI(t, constGraphQL(resp))
+	capture, err := c.DDoSMitigation.QueryTrafficCapture(context.Background(), &DDoSTrafficCaptureRequest{StartTime: start, EndTime: end, DestinationIP: "192.0.2.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := api.graphqlRequests()[0].Vars["filter"].(map[string]interface{})
+	if f["startTime"] != 100.0 || f["endTime"] != 161.0 {
+		t.Errorf("window %v %v, want 100 and 161", f["startTime"], f["endTime"])
+	}
+	if capture.TotalLogs != 3 || len(capture.Logs) != 3 {
+		t.Errorf("kept %d packets, want the 3 inside the window", len(capture.Logs))
+	}
+
+	api2, c2 := newFakeAPI(t, constGraphQL(`{"data":{"ddosTrafficStats":{"intervalSeconds":60,"scrubber":[]}}}`))
+	if _, err := c2.DDoSMitigation.GetTrafficStats(context.Background(), &DDoSTrafficStatsRequest{StartTime: start, EndTime: end}); err != nil {
+		t.Fatal(err)
+	}
+	g := api2.graphqlRequests()[0].Vars["filter"].(map[string]interface{})
+	if g["startTime"] != 100.0 || g["endTime"] != 161.0 {
+		t.Errorf("stats window %v %v, want 100 and 161", g["startTime"], g["endTime"])
 	}
 }

@@ -32,13 +32,23 @@ func upperAll(in []string) []string {
 	return out
 }
 
+// ceilUnix is the Unix second at or after t: the window of the REST routes ended at the exact instant, so a
+// fraction of a second still reaches the packets of that last second.
+func ceilUnix(t time.Time) int64 {
+	s := t.Unix()
+	if t.Nanosecond() > 0 {
+		s++
+	}
+	return s
+}
+
 func (s *ddosMitigationService) QueryTrafficCapture(ctx context.Context, req *DDoSTrafficCaptureRequest) (*DDoSTrafficCapture, error) {
 	if req == nil {
 		return nil, badParam("the traffic capture request is required")
 	}
 	f := map[string]interface{}{
 		"startTime":     req.StartTime.Unix(),
-		"endTime":       req.EndTime.Unix(),
+		"endTime":       ceilUnix(req.EndTime),
 		"destinationIp": req.DestinationIP,
 	}
 	set := func(key string, v interface{}, ok bool) {
@@ -94,6 +104,15 @@ func (s *ddosMitigationService) QueryTrafficCapture(ctx context.Context, req *DD
 	if err := s.client.graphQL(ctx, ddosCaptureQuery, map[string]interface{}{"filter": f}, &data); err != nil {
 		return nil, err
 	}
+	// The query is in whole seconds; the REST routes kept only the packets inside the exact window.
+	low, high := req.StartTime.UnixMicro(), req.EndTime.UnixMicro()
+	inside := data.Packets[:0]
+	for _, p := range data.Packets {
+		if low <= p.TsUs && p.TsUs <= high {
+			inside = append(inside, p)
+		}
+	}
+	data.Packets = inside
 	out := &DDoSTrafficCapture{
 		StartTime: ddosISO(req.StartTime, "2006-01-02T15:04:05"),
 		EndTime:   ddosISO(req.EndTime, "2006-01-02T15:04:05"),
@@ -139,7 +158,7 @@ func (s *ddosMitigationService) GetTrafficStats(ctx context.Context, req *DDoSTr
 	}
 	f := map[string]interface{}{
 		"startTime": req.StartTime.Unix(),
-		"endTime":   req.EndTime.Unix(),
+		"endTime":   ceilUnix(req.EndTime),
 		"interval":  enum,
 	}
 	if len(req.DestinationIPs) > 0 {
