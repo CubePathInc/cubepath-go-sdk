@@ -1,0 +1,3 @@
+query CdnMetricsStatusSeries($zoneUuid: ID!, $minutes: Int!, $intervalSeconds: Int!) {
+  cdnStatusSeries(zoneUuid: $zoneUuid, minutes: $minutes, intervalSeconds: $intervalSeconds) { ts status2xx status3xx status4xx status5xx blocked }
+}

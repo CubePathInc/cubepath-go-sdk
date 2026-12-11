@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"time"
 )
 
@@ -492,28 +491,4 @@ func (s *kubernetesService) SetProtection(ctx context.Context, clusterUUID strin
 		"enabled": enabled,
 	}
 	return s.client.post(ctx, fmt.Sprintf("/kubernetes/%s/protection", clusterUUID), body, nil)
-}
-
-func (s *kubernetesService) GetMetrics(ctx context.Context, clusterUUID, timeRange string) (*KubernetesMetrics, error) {
-	path := fmt.Sprintf("/kubernetes/%s/metrics", clusterUUID)
-	if timeRange != "" {
-		path += "?time_range=" + url.QueryEscape(timeRange)
-	}
-	var metrics KubernetesMetrics
-	if err := s.client.get(ctx, path, &metrics); err != nil {
-		return nil, err
-	}
-	return &metrics, nil
-}
-
-func (s *kubernetesService) GetNodeMetrics(ctx context.Context, clusterUUID, nodeName, timeRange string) (*KubernetesMetrics, error) {
-	path := fmt.Sprintf("/kubernetes/%s/nodes/%s/metrics", clusterUUID, url.PathEscape(nodeName))
-	if timeRange != "" {
-		path += "?time_range=" + url.QueryEscape(timeRange)
-	}
-	var metrics KubernetesMetrics
-	if err := s.client.get(ctx, path, &metrics); err != nil {
-		return nil, err
-	}
-	return &metrics, nil
 }

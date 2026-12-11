@@ -651,19 +651,3 @@ func (s *ddosMitigationService) ListProtectedIPs(ctx context.Context) ([]DDoSPro
 	}
 	return result.IPs, nil
 }
-
-func (s *ddosMitigationService) QueryTrafficCapture(ctx context.Context, req *DDoSTrafficCaptureRequest) (*DDoSTrafficCapture, error) {
-	var result DDoSTrafficCapture
-	if err := s.client.post(ctx, "/ddos-mitigation/traffic-capture", req, &result); err != nil {
-		return nil, err
-	}
-	return &result, nil
-}
-
-func (s *ddosMitigationService) GetTrafficStats(ctx context.Context, req *DDoSTrafficStatsRequest) (*DDoSTrafficStats, error) {
-	var result DDoSTrafficStats
-	if err := s.client.post(ctx, "/ddos-mitigation/traffic-capture/stats", req, &result); err != nil {
-		return nil, err
-	}
-	return &result, nil
-}

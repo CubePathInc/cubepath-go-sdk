@@ -1,0 +1,3 @@
+query CdnMetricsLatency($zoneUuid: ID!, $minutes: Int!) {
+  cdnLatency(zoneUuid: $zoneUuid, minutes: $minutes) { total { samples p50 p95 p99 } hit { samples p50 p95 p99 } miss { samples p50 p95 p99 } }
+}

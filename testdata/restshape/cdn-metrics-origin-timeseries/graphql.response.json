@@ -1,0 +1,46 @@
+{
+  "data": {
+    "cdnOriginSeries": [
+      {
+        "ts": 1796116800,
+        "originRequests": 2800,
+        "answered": 2775,
+        "failed": 25,
+        "status5xx": 20,
+        "p50Ms": 47.0,
+        "p95Ms": 205.0,
+        "p99Ms": 470.0
+      },
+      {
+        "ts": 1796117400,
+        "originRequests": 2900,
+        "answered": 2860,
+        "failed": 40,
+        "status5xx": 25,
+        "p50Ms": 49.0,
+        "p95Ms": 215.0,
+        "p99Ms": 490.0
+      },
+      {
+        "ts": 1796118000,
+        "originRequests": 2700,
+        "answered": 2670,
+        "failed": 30,
+        "status5xx": 22,
+        "p50Ms": 48.0,
+        "p95Ms": 208.0,
+        "p99Ms": 480.0
+      },
+      {
+        "ts": 1796118600,
+        "originRequests": 2600,
+        "answered": 2572,
+        "failed": 28,
+        "status5xx": 18,
+        "p50Ms": 48.5,
+        "p95Ms": 212.0,
+        "p99Ms": 485.0
+      }
+    ]
+  }
+}

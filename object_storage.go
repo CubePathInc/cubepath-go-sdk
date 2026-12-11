@@ -592,29 +592,6 @@ func (o *ObjectStorageListOptions) query(withTags bool) string {
 	return "?" + v.Encode()
 }
 
-func (o *ObjectStorageUsageOptions) query() string {
-	if o == nil {
-		return ""
-	}
-	v := url.Values{}
-	if o.Period != "" {
-		v.Set("period", o.Period)
-	}
-	if o.ProjectID > 0 {
-		v.Set("project_id", strconv.Itoa(o.ProjectID))
-	}
-	if o.Tier != "" {
-		v.Set("tier", o.Tier)
-	}
-	for _, t := range o.Tags {
-		v.Add("tag", t)
-	}
-	if len(v) == 0 {
-		return ""
-	}
-	return "?" + v.Encode()
-}
-
 func (s *objectStorageService) ListTiers(ctx context.Context) ([]ObjectStorageTier, error) {
 	var tiers []ObjectStorageTier
 	if err := s.client.get(ctx, "/object-storage/tiers", &tiers); err != nil {
@@ -699,14 +676,6 @@ func (s *objectStorageService) UpdateKey(ctx context.Context, uuid string, req *
 
 func (s *objectStorageService) DeleteKey(ctx context.Context, uuid string) error {
 	return s.client.del(ctx, fmt.Sprintf("/object-storage/keys/%s", url.PathEscape(uuid)))
-}
-
-func (s *objectStorageService) GetUsage(ctx context.Context, opts *ObjectStorageUsageOptions) (*ObjectStorageUsage, error) {
-	var usage ObjectStorageUsage
-	if err := s.client.get(ctx, "/object-storage/usage"+opts.query(), &usage); err != nil {
-		return nil, err
-	}
-	return &usage, nil
 }
 
 // objectStorageBucketMetricsQuery is shared by GetBucketMetrics and its tests.

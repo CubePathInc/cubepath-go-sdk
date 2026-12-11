@@ -1,0 +1,21 @@
+{
+  "data": {
+    "cdnOriginSummary": {
+      "originRequests": 168000,
+      "answered": 166500,
+      "failed": 1500,
+      "status2xx": 160000,
+      "status3xx": 2500,
+      "status4xx": 3100,
+      "status5xx": 900,
+      "bytesRead": 6400000000,
+      "p50Ms": 48.0,
+      "p95Ms": 210.0,
+      "p99Ms": 480.0,
+      "totalP95Ms": 620.0,
+      "edgeIncluded": true,
+      "edgeRequests": 1013100,
+      "edgeBytes": 38400000000
+    }
+  }
+}

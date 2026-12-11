@@ -215,30 +215,6 @@ func (s *objectStorageService) TestEventDestination(ctx context.Context, uuid st
 	return s.client.post(ctx, eventDestinationPath(uuid)+"/test", nil, nil)
 }
 
-func (s *objectStorageService) ListEventDeliveries(ctx context.Context, uuid string, opts *ObjectStorageEventDeliveryOptions) (*ObjectStorageEventDeliveries, error) {
-	path := eventDestinationPath(uuid) + "/deliveries"
-	if opts != nil {
-		v := url.Values{}
-		if opts.Status != "" {
-			v.Set("status", opts.Status)
-		}
-		if opts.Limit > 0 {
-			v.Set("limit", strconv.Itoa(opts.Limit))
-		}
-		if opts.Before > 0 {
-			v.Set("before", strconv.FormatInt(opts.Before, 10))
-		}
-		if len(v) > 0 {
-			path += "?" + v.Encode()
-		}
-	}
-	var out ObjectStorageEventDeliveries
-	if err := s.client.get(ctx, path, &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
 func (s *objectStorageService) ListEventRules(ctx context.Context, bucketUUID string) ([]ObjectStorageEventRule, error) {
 	var out []ObjectStorageEventRule
 	if err := s.client.get(ctx, eventRulesPath(bucketUUID), &out); err != nil {

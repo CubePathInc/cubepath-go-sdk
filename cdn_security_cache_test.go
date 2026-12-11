@@ -56,30 +56,6 @@ func TestUpdateZoneOmitsSecurityFieldsWhenUnset(t *testing.T) {
 	}
 }
 
-func TestSecurityAnalyticsAndTopJa4Decode(t *testing.T) {
-	var rec recorded
-	c := newTestClient(t, 200, `{"zone_uuid":"z1","domain":"d","period_minutes":60,"by":"rule","retention_days":30,"visitor_data_visible":true,"data":[{"key":"k","label":"Bot protection","events":10,"blocked":4,"challenged":3,"monitored":2,"rate_limited":1}]}`, &rec)
-	r, err := c.CDN.SecurityAnalytics(context.Background(), "z1", CDNSecurityByRule, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rec.Query != "by=rule" {
-		t.Errorf("unexpected query %q", rec.Query)
-	}
-	if len(r.Data) != 1 || r.Data[0] != (CDNSecurityTopRow{Key: "k", Label: "Bot protection", Events: 10, Blocked: 4, Challenged: 3, Monitored: 2, RateLimited: 1}) || r.RetentionDays != 30 {
-		t.Errorf("unexpected response: %+v", r)
-	}
-
-	c = newTestClient(t, 200, `{"zone_uuid":"z1","domain":"d","period_minutes":60,"data":[{"ja4":"t13d1516h2_8daaf6152771_02713d6af862","requests":7,"user_agent_sample":"curl"}]}`, &rec)
-	j, err := c.CDN.TopJa4(context.Background(), "z1", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(j.Data) != 1 || j.Data[0].Requests != 7 || j.Data[0].UserAgentSample != "curl" {
-		t.Errorf("unexpected top ja4: %+v", j)
-	}
-}
-
 func TestRuleActionConstantsMatchAPI(t *testing.T) {
 	cfg, _ := json.Marshal(map[string]string{"action": CDNFirewallActionChallenge})
 	if string(cfg) != `{"action":"challenge"}` {

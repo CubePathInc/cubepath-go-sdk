@@ -25,6 +25,11 @@ const (
 	Version = "0.19.1"
 
 	defaultUserAgent = "cubepath-sdk-go/" + Version
+
+	// clientHeader names the SDK to the API on every request (REST and GraphQL), whatever User-Agent
+	// the caller sets, so the API can tell which clients still use which routes.
+	clientHeader = "X-CubePath-Client"
+	clientName   = "cubepath-go-sdk/" + Version
 )
 
 // Client manages communication with the CubePath API.
@@ -254,6 +259,7 @@ func (c *Client) newRequestWithURL(ctx context.Context, method, url string, body
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", c.userAgent)
+	req.Header.Set(clientHeader, clientName)
 	if extra, ok := ctx.Value(extraHeadersKey{}).(map[string]string); ok {
 		for k, v := range extra {
 			req.Header.Set(k, v)

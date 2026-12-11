@@ -1,0 +1,5 @@
+query CdnMetricsOriginServers($zoneUuid: ID!, $minutes: Int!, $limit: Int!) {
+  cdnOriginServers(zoneUuid: $zoneUuid, minutes: $minutes, limit: $limit) {
+    server originRequests answered failed status4xx status5xx bytesRead p50Ms p95Ms totalP95Ms lastSeenMs
+  }
+}

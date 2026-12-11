@@ -1,0 +1,3 @@
+query CdnMetricsLatencyTimeseries($zoneUuid: ID!, $minutes: Int!, $intervalSeconds: Int!) {
+  cdnLatencySeries(zoneUuid: $zoneUuid, minutes: $minutes, intervalSeconds: $intervalSeconds) { ts samples p50 p95 p99 }
+}

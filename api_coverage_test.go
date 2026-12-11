@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 )
 
 // rawRecorded keeps the request body as bytes, for bodies that are not JSON objects.
@@ -191,10 +190,6 @@ func TestEndpointRoutes(t *testing.T) {
 			"DELETE", "/ddos-mitigation/prefix-lists/p1/entries/10.0.0.0/8", "", nil},
 		{"ddos list delete", 200, `{}`, func(c *Client) error { return c.DDoSMitigation.DeletePrefixList(ctx, "p1") },
 			"DELETE", "/ddos-mitigation/prefix-lists/p1", "", nil},
-		{"ddos stats", 200, `{"buckets":[]}`, func(c *Client) error {
-			_, err := c.DDoSMitigation.GetTrafficStats(ctx, &DDoSTrafficStatsRequest{StartTime: time.Unix(0, 0).UTC(), EndTime: time.Unix(60, 0).UTC(), Interval: "1m"})
-			return err
-		}, "POST", "/ddos-mitigation/traffic-capture/stats", "", map[string]interface{}{"start_time": "1970-01-01T00:00:00Z", "end_time": "1970-01-01T00:01:00Z", "interval": "1m"}},
 		{"ddos attack details", 200, `{}`, func(c *Client) error { _, err := c.DDoS.GetAttackDetails(ctx, 77); return err },
 			"GET", "/ddos-attacks/attacks/77/details", "", nil},
 		{"ddos attack graph", 200, `{"data":[]}`, func(c *Client) error { _, err := c.DDoS.GetAttackTrafficGraph(ctx, 77); return err },
@@ -327,24 +322,8 @@ func TestEndpointRoutes(t *testing.T) {
 			_, err := c.CDN.SignURL(ctx, "z1", &CDNSignURLRequest{Path: "/v.mp4", ExpiresIn: 60})
 			return err
 		}, "POST", "/cdn/zones/z1/token-auth/sign-url", "", map[string]interface{}{"path": "/v.mp4", "expires_in": 60.0}},
-		{"cdn metrics", 200, `{}`, func(c *Client) error {
-			_, err := c.CDN.GetMetrics(ctx, "z1", CDNMetricTopCountries, &CDNMetricsParams{Minutes: 30, Limit: 5, StatusRange: "5xx", PathPrefix: "/api"})
-			return err
-		}, "GET", "/cdn/zones/z1/metrics/top-countries", "limit=5&minutes=30&path_prefix=%2Fapi&status_range=5xx", nil},
 		{"cdn cache limits", 200, `{}`, func(c *Client) error { _, err := c.CDN.GetCacheLimits(ctx, "z1"); return err },
 			"GET", "/cdn/zones/z1/cache-limits", "", nil},
-		{"cdn security analytics", 200, `{"data":[]}`, func(c *Client) error {
-			_, err := c.CDN.SecurityAnalytics(ctx, "z1", CDNSecurityByJa4, &CDNSecurityAnalyticsParams{Minutes: 60, Action: CDNSecurityActionMonitored, Limit: 10})
-			return err
-		}, "GET", "/cdn/zones/z1/security-analytics", "action=monitored&by=ja4&limit=10&minutes=60", nil},
-		{"cdn security timeline", 200, `[]`, func(c *Client) error {
-			_, err := c.CDN.SecurityTimeline(ctx, "z1", &CDNSecurityTimelineParams{Minutes: 60, BucketSeconds: 300})
-			return err
-		}, "GET", "/cdn/zones/z1/security-analytics/timeline", "bucket=300&minutes=60", nil},
-		{"cdn top ja4", 200, `{"data":[]}`, func(c *Client) error {
-			_, err := c.CDN.TopJa4(ctx, "z1", &CDNMetricsParams{Minutes: 30, Limit: 5})
-			return err
-		}, "GET", "/cdn/zones/z1/metrics/top-ja4", "limit=5&minutes=30", nil},
 		{"cdn update bot protection and security", 200, `{}`, func(c *Client) error {
 			mode, lvl := "challenge", "medium"
 			_, err := c.CDN.UpdateZone(ctx, "z1", &UpdateCDNZoneRequest{BotProtection: &CDNBotProtectionUpdate{Mode: &mode}, Security: &CDNSecurityUpdate{Level: &lvl}})
@@ -382,10 +361,6 @@ func TestEndpointRoutes(t *testing.T) {
 		}, "POST", "/loadbalancer/l1/listeners/li1/targets/batch", "", map[string]interface{}{"targets": []interface{}{map[string]interface{}{"target_type": "vps", "target_uuid": "7", "weight": 100.0}}}},
 		{"k8s protection", 200, `{}`, func(c *Client) error { return c.Kubernetes.SetProtection(ctx, "k1", false) },
 			"POST", "/kubernetes/k1/protection", "", map[string]interface{}{"enabled": false}},
-		{"k8s metrics", 200, `{"metrics":{}}`, func(c *Client) error { _, err := c.Kubernetes.GetMetrics(ctx, "k1", "24h"); return err },
-			"GET", "/kubernetes/k1/metrics", "time_range=24h", nil},
-		{"k8s node metrics", 200, `{"metrics":{}}`, func(c *Client) error { _, err := c.Kubernetes.GetNodeMetrics(ctx, "k1", "node-1", ""); return err },
-			"GET", "/kubernetes/k1/nodes/node-1/metrics", "", nil},
 		{"ssh key update", 200, `{"detail":"ok","sshkey":{"id":4,"name":"new"}}`, func(c *Client) error { _, err := c.SSHKeys.Update(ctx, 4, "new"); return err },
 			"PUT", "/sshkey/4", "", map[string]interface{}{"name": "new"}},
 		{"project update", 200, `{}`, func(c *Client) error { return c.Projects.Update(ctx, 3, "prod") },

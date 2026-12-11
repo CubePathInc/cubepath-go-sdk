@@ -83,6 +83,14 @@ client, err := cubepath.NewClient("your-api-token",
 
 Retries use exponential backoff with jitter and are triggered on 429 (rate limited) and 5xx (server error) responses.
 
+Every request, REST or GraphQL, carries `X-CubePath-Client: cubepath-go-sdk/<version>` next to the `User-Agent`, so CubePath can tell which clients call which routes. `WithUserAgent` does not change that header.
+
+### GraphQL
+
+Metrics are read through the public GraphQL API (`POST /graphql`, same token, same HTTP client, same retries): the CDN analytics (`CDN.GetMetrics`, `CDN.TopJa4`, `CDN.SecurityAnalytics`, `CDN.SecurityTimeline`), the DDoS traffic capture and statistics (`DDoSMitigation.QueryTrafficCapture`, `GetTrafficStats`), the Kubernetes cluster and node metrics, the Object Storage usage report (`ObjectStorage.GetUsage`) and the event delivery history (`ObjectStorage.ListEventDeliveries`), next to the VPS, baremetal, NAT gateway and bucket metrics that already used it. The methods keep their names, parameters and return values: the output is the one the REST routes gave. There is no fallback to REST.
+
+What GraphQL does not return is left out of the answer. `CDN.GetMetrics` has no `domain` and, except for the summary, no `from` and `to`; the country name of `top-countries` is the country code (as before); `origin-servers` has `null` in the fields REST took from the zone settings; `SecurityAnalytics` cannot tell whether you hold `cdn_visitors:view` (`VisitorDataVisible` is true only for the visitor rankings, which need it). `ListEventDeliveries` reads the bucket list to give the bucket name. `GetMetrics` takes the report names of the `CDNMetric*` constants (`requests`, `bandwidth`, `cache`, `status-codes`, `status-series`, `top-urls`, `top-countries`, `top-asn`, `top-user-agents`, `top-ips`, `top-referers`, `top-cached-urls`, `top-uncached-urls`, `top-ja4`, `blocked`, `pops`, `file-extensions`, `summary`, `latency`, `latency-timeseries`, `origin`, `origin-servers`, `origin-timeseries`); any other name is a 400.
+
 ## Services
 
 The client exposes the following services:
@@ -1181,6 +1189,8 @@ if errors.As(err, &apiErr) {
     fmt.Printf("HTTP %d: %s\n", apiErr.StatusCode, apiErr.Detail)
 }
 ```
+
+A GraphQL error is an `*APIError` too: its `StatusCode` follows `extensions.code` (`NOT_FOUND` 404, `FORBIDDEN` 403, `UNAUTHENTICATED` 401, `BAD_USER_INPUT` and `QUERY_TOO_COMPLEX` 400, `RATE_LIMITED` 429 with `RetryAfter`, `METRICS_UNAVAILABLE` 503, `INTERNAL_ERROR` 500), so the helpers above work, and `Code` and `Reason` hold the code and the `extensions.reason` (for example `BAD_USER_INPUT` and `range`).
 
 ## Related Projects
 

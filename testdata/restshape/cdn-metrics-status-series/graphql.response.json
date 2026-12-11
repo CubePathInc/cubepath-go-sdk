@@ -1,0 +1,38 @@
+{
+  "data": {
+    "cdnStatusSeries": [
+      {
+        "ts": 1796116800,
+        "status2xx": 228000,
+        "status3xx": 15000,
+        "status4xx": 2700,
+        "status5xx": 800,
+        "blocked": 4500
+      },
+      {
+        "ts": 1796117400,
+        "status2xx": 236000,
+        "status3xx": 15200,
+        "status4xx": 2800,
+        "status5xx": 790,
+        "blocked": 4800
+      },
+      {
+        "ts": 1796118000,
+        "status2xx": 221000,
+        "status3xx": 14600,
+        "status4xx": 2700,
+        "status5xx": 760,
+        "blocked": 4700
+      },
+      {
+        "ts": 1796118600,
+        "status2xx": 235000,
+        "status3xx": 15200,
+        "status4xx": 2800,
+        "status5xx": 750,
+        "blocked": 5000
+      }
+    ]
+  }
+}

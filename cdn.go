@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
-	"strconv"
 )
 
 // CDNService handles communication with the CDN related methods of the CubePath API.
@@ -41,7 +39,9 @@ type CDNService interface {
 
 	// Metrics
 	// GetMetrics returns one analytics report of the zone as raw JSON. metricType is one of
-	// the CDNMetric constants.
+	// the CDNMetric constants. The report is read through the GraphQL API and has the keys the
+	// REST route had, except the zone "domain" and the window "from" and "to" (only the summary
+	// carries its window), which GraphQL does not return.
 	GetMetrics(ctx context.Context, zoneUUID string, metricType string, params *CDNMetricsParams) (json.RawMessage, error)
 
 	// Actions
@@ -756,54 +756,18 @@ func (s *cdnService) DeleteWAFRule(ctx context.Context, zoneUUID, ruleUUID strin
 // Metrics
 
 func (s *cdnService) GetMetrics(ctx context.Context, zoneUUID string, metricType string, params *CDNMetricsParams) (json.RawMessage, error) {
-	path := metricsPath(zoneUUID, metricType, params)
-
-	data, err := s.client.getRaw(ctx, path)
-	if err != nil {
-		return nil, err
-	}
-	return json.RawMessage(data), nil
-}
-
-func metricsPath(zoneUUID, metricType string, params *CDNMetricsParams) string {
-	path := fmt.Sprintf("/cdn/zones/%s/metrics/%s", zoneUUID, metricType)
-
-	if params != nil {
-		v := url.Values{}
-		if params.Minutes > 0 {
-			v.Set("minutes", strconv.Itoa(params.Minutes))
-		}
-		if params.IntervalSeconds > 0 {
-			v.Set("interval_seconds", strconv.Itoa(params.IntervalSeconds))
-		}
-		if params.Limit > 0 {
-			v.Set("limit", strconv.Itoa(params.Limit))
-		}
-		for k, val := range map[string]string{
-			"country":      params.Country,
-			"asn":          params.ASN,
-			"status":       params.Status,
-			"status_range": params.StatusRange,
-			"cache_status": params.CacheStatus,
-			"device_type":  params.DeviceType,
-			"path_prefix":  params.PathPrefix,
-		} {
-			if val != "" {
-				v.Set(k, val)
-			}
-		}
-		if len(v) > 0 {
-			path += "?" + v.Encode()
-		}
-	}
-	return path
+	return s.client.runCDNReport(ctx, metricType, zoneUUID, params)
 }
 
 // TopJa4 returns the most frequent JA4 TLS fingerprints of the zone.
 func (s *cdnService) TopJa4(ctx context.Context, zoneUUID string, params *CDNMetricsParams) (*CDNTopJa4Response, error) {
-	var out CDNTopJa4Response
-	if err := s.client.get(ctx, metricsPath(zoneUUID, CDNMetricTopJa4, params), &out); err != nil {
+	raw, err := s.client.runCDNReport(ctx, CDNMetricTopJa4, zoneUUID, params)
+	if err != nil {
 		return nil, err
+	}
+	var out CDNTopJa4Response
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal response: %w", err)
 	}
 	return &out, nil
 }
@@ -815,59 +779,6 @@ func (s *cdnService) GetCacheLimits(ctx context.Context, zoneUUID string) (*CDNC
 		return nil, err
 	}
 	return &out, nil
-}
-
-// SecurityAnalytics ranks the security events of the zone by one dimension.
-func (s *cdnService) SecurityAnalytics(ctx context.Context, zoneUUID string, by string, params *CDNSecurityAnalyticsParams) (*CDNSecurityTopResponse, error) {
-	v := url.Values{}
-	v.Set("by", by)
-	if params != nil {
-		if params.Minutes > 0 {
-			v.Set("minutes", strconv.Itoa(params.Minutes))
-		}
-		if params.Limit > 0 {
-			v.Set("limit", strconv.Itoa(params.Limit))
-		}
-		setIfNotEmpty(v, "action", params.Action)
-		setIfNotEmpty(v, "reason", params.Reason)
-		setIfNotEmpty(v, "rule_uuid", params.RuleUUID)
-	}
-	var out CDNSecurityTopResponse
-	if err := s.client.get(ctx, fmt.Sprintf("/cdn/zones/%s/security-analytics?%s", zoneUUID, v.Encode()), &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
-// SecurityTimeline returns the security events of the zone over time.
-func (s *cdnService) SecurityTimeline(ctx context.Context, zoneUUID string, params *CDNSecurityTimelineParams) ([]CDNSecurityTimelinePoint, error) {
-	path := fmt.Sprintf("/cdn/zones/%s/security-analytics/timeline", zoneUUID)
-	if params != nil {
-		v := url.Values{}
-		if params.Minutes > 0 {
-			v.Set("minutes", strconv.Itoa(params.Minutes))
-		}
-		if params.BucketSeconds > 0 {
-			v.Set("bucket", strconv.Itoa(params.BucketSeconds))
-		}
-		setIfNotEmpty(v, "action", params.Action)
-		setIfNotEmpty(v, "reason", params.Reason)
-		setIfNotEmpty(v, "rule_uuid", params.RuleUUID)
-		if len(v) > 0 {
-			path += "?" + v.Encode()
-		}
-	}
-	var out []CDNSecurityTimelinePoint
-	if err := s.client.get(ctx, path, &out); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func setIfNotEmpty(v url.Values, key, val string) {
-	if val != "" {
-		v.Set(key, val)
-	}
 }
 
 // Actions

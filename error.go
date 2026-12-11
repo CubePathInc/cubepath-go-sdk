@@ -15,6 +15,10 @@ type APIError struct {
 	StatusCode int
 	Message    string
 	Detail     string
+	// Code and Reason are the extensions.code and extensions.reason of a GraphQL error (for example
+	// BAD_USER_INPUT and range); empty for a REST error.
+	Code   string
+	Reason string
 	// RetryAfter is the wait the API asked for in the Retry-After header (seconds), zero when absent.
 	RetryAfter time.Duration
 }

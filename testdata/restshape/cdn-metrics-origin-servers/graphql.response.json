@@ -1,0 +1,32 @@
+{
+  "data": {
+    "cdnOriginServers": [
+      {
+        "server": "https://origin1.shop.example:443",
+        "originRequests": 120000,
+        "answered": 119000,
+        "failed": 1000,
+        "status4xx": 2100,
+        "status5xx": 600,
+        "bytesRead": 4600000000,
+        "p50Ms": 46.0,
+        "p95Ms": 200.0,
+        "totalP95Ms": 600.0,
+        "lastSeenMs": 1796117990000
+      },
+      {
+        "server": "https://origin2.shop.example:443",
+        "originRequests": 48000,
+        "answered": 47500,
+        "failed": 500,
+        "status4xx": 1000,
+        "status5xx": 300,
+        "bytesRead": 1800000000,
+        "p50Ms": 52.0,
+        "p95Ms": 230.0,
+        "totalP95Ms": 650.0,
+        "lastSeenMs": 1796117985000
+      }
+    ]
+  }
+}

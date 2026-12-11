@@ -199,21 +199,6 @@ func TestObjectStorageUpdateKeyAllBucketsAndListIsRejected(t *testing.T) {
 	}
 }
 
-func TestObjectStorageUsageQuery(t *testing.T) {
-	var rec recorded
-	c := newTestClient(t, 200, `{"period":"2026-09","metrics_available":false,"total_cost":1.5,"tiers":[{"storage_gib_month":null,"cost":1.5,"free_tier":{"egress_gb":{"included":5,"used":null}}}],"buckets":[],"available_months":["2026-09"]}`, &rec)
-	u, err := c.ObjectStorage.GetUsage(context.Background(), &ObjectStorageUsageOptions{Period: "2026-09"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rec.Path != "/object-storage/usage" || rec.Query != "period=2026-09" {
-		t.Fatalf("got %+v", rec)
-	}
-	if u.MetricsAvailable || u.TotalCost != 1.5 || u.Tiers[0].StorageGiBMonth != nil || u.Tiers[0].FreeTier["egress_gb"].Included != 5 || len(u.AvailableMonths) != 1 {
-		t.Fatalf("decoded %+v", u)
-	}
-}
-
 func TestObjectStorageBucketTags(t *testing.T) {
 	var rec recorded
 	c := newTestClient(t, 200, `[{"uuid":"b1","name":"photos","tags":{"env":"prod","team":""}}]`, &rec)
@@ -269,21 +254,6 @@ func TestObjectStorageBucketTags(t *testing.T) {
 	}
 	if tags, _ := rec.Body["tags"].(map[string]interface{}); len(tags) != 1 || tags["env"] != "dev" {
 		t.Fatalf("replace body %v", rec.Body)
-	}
-}
-
-func TestObjectStorageUsageTagFilter(t *testing.T) {
-	var rec recorded
-	c := newTestClient(t, 200, `{"period":"2026-09","buckets":[{"uuid":"b1","cost":1,"tags":{"env":"prod"}}]}`, &rec)
-	u, err := c.ObjectStorage.GetUsage(context.Background(), &ObjectStorageUsageOptions{Tags: []string{"env=prod"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rec.Query != "tag=env%3Dprod" {
-		t.Fatalf("query %q", rec.Query)
-	}
-	if u.Buckets[0].Tags["env"] != "prod" {
-		t.Fatalf("decoded %+v", u)
 	}
 }
 

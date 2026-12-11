@@ -1,0 +1,27 @@
+{
+  "data": {
+    "cdnTopCachedUrls": [
+      {
+        "url": "/static/app.js",
+        "requests": 150000,
+        "bandwidth": 4200000000,
+        "totalRequests": 154000,
+        "hitRate": 97.4
+      },
+      {
+        "url": "/static/app.css",
+        "requests": 148000,
+        "bandwidth": 1180000000,
+        "totalRequests": 150000,
+        "hitRate": 98.67
+      },
+      {
+        "url": "/images/hero.webp",
+        "requests": 90000,
+        "bandwidth": 8000000000,
+        "totalRequests": 98000,
+        "hitRate": 91.84
+      }
+    ]
+  }
+}

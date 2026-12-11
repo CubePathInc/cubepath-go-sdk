@@ -1,0 +1,4 @@
+query CdnMetricsOrigin($zoneUuid: ID!, $minutes: Int!) {
+  cdnOriginSummary(zoneUuid: $zoneUuid, minutes: $minutes) { originRequests answered failed status2xx status3xx status4xx status5xx bytesRead p50Ms p95Ms p99Ms
+    totalP95Ms edgeIncluded edgeRequests edgeBytes }
+}

@@ -1,0 +1,3 @@
+query CdnMetricsTopReferers($zoneUuid: ID!, $minutes: Int!, $limit: Int!) {
+  cdnTopReferers(zoneUuid: $zoneUuid, minutes: $minutes, limit: $limit) { referer requests bandwidth }
+}

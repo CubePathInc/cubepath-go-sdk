@@ -1,0 +1,5 @@
+query CdnMetricsOriginTimeseries($zoneUuid: ID!, $minutes: Int!, $intervalSeconds: Int!) {
+  cdnOriginSeries(zoneUuid: $zoneUuid, minutes: $minutes, intervalSeconds: $intervalSeconds) {
+    ts originRequests answered failed status5xx p50Ms p95Ms p99Ms
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "data": {
+    "cdnTopIps": [
+      {
+        "clientIp": "192.0.2.10",
+        "requests": 51000,
+        "bandwidth": 1900000000,
+        "blockedRequests": 120,
+        "country": "ES",
+        "asn": 64496,
+        "organization": "Example Broadband SA"
+      },
+      {
+        "clientIp": "198.51.100.77",
+        "requests": 33000,
+        "bandwidth": 1100000000,
+        "blockedRequests": 33000,
+        "country": "US",
+        "asn": 64497,
+        "organization": "Example Mobile Ltd"
+      },
+      {
+        "clientIp": "2001:db8:1::42",
+        "requests": 12500,
+        "bandwidth": 400000000,
+        "blockedRequests": 0,
+        "country": "DE",
+        "asn": 64498,
+        "organization": "Example Hosting GmbH"
+      }
+    ]
+  }
+}

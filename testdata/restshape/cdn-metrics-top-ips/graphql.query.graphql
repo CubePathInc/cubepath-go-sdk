@@ -1,0 +1,3 @@
+query CdnMetricsTopIps($zoneUuid: ID!, $minutes: Int!, $limit: Int!) {
+  cdnTopIps(zoneUuid: $zoneUuid, minutes: $minutes, limit: $limit) { clientIp requests bandwidth blockedRequests country asn organization }
+}

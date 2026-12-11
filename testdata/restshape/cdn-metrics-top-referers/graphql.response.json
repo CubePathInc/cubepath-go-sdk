@@ -1,0 +1,26 @@
+{
+  "data": {
+    "cdnTopReferers": [
+      {
+        "referer": "",
+        "requests": 480000,
+        "bandwidth": 17000000000
+      },
+      {
+        "referer": "search.example",
+        "requests": 210000,
+        "bandwidth": 8200000000
+      },
+      {
+        "referer": "social.example",
+        "requests": 64000,
+        "bandwidth": 2300000000
+      },
+      {
+        "referer": "(other)",
+        "requests": 9000,
+        "bandwidth": 300000000
+      }
+    ]
+  }
+}

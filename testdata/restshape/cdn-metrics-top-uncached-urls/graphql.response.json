@@ -1,0 +1,27 @@
+{
+  "data": {
+    "cdnTopUncachedUrls": [
+      {
+        "url": "/api/cart",
+        "requests": 41000,
+        "bandwidth": 700000000,
+        "totalRequests": 41000,
+        "hitRate": 0.0
+      },
+      {
+        "url": "/",
+        "requests": 20000,
+        "bandwidth": 900000000,
+        "totalRequests": 210000,
+        "hitRate": 90.48
+      },
+      {
+        "url": "/search",
+        "requests": 18500,
+        "bandwidth": 650000000,
+        "totalRequests": 18500,
+        "hitRate": 0.0
+      }
+    ]
+  }
+}
