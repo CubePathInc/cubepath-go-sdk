@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"strings"
 )
 
 // ManagedDatabaseService handles communication with the Managed Databases (MySQL, PostgreSQL,
@@ -347,9 +346,10 @@ type ManagedDatabaseConfigUpdateResponse struct {
 	RequiresRestart []string `json:"requires_restart"`
 }
 
-// ManagedDatabaseMetricsOptions selects the metrics and the time range. Metrics is a subset of
-// "connections", "cpu", "memory" and "replication_lag" (default: all). TimeRange is like "1h",
-// "24h", "7d" or "30d" (default "1h").
+// ManagedDatabaseMetricsOptions selects the metrics and the time range. Metrics are names of the series of the
+// engine ("connections", "cpu", "memory", "replication_lag_seconds"...; default: the list of the engine, an
+// unknown name is a 400). TimeRange is one of "1h", "3h", "6h", "12h", "24h", "3d", "7d" or "30d" (default
+// "1h"); the metrics are read over GraphQL (ManagedDatabase.metrics).
 type ManagedDatabaseMetricsOptions struct {
 	Metrics   []string
 	TimeRange string
@@ -360,6 +360,7 @@ type ManagedDatabaseMetricsOptions struct {
 type ManagedDatabaseMetrics struct {
 	Start   int64                   `json:"start"`
 	End     int64                   `json:"end"`
+	Step    int                     `json:"step"`
 	Metrics map[string][][2]float64 `json:"metrics"`
 }
 
@@ -778,27 +779,6 @@ func (s *managedDatabaseService) UpdateConfig(ctx context.Context, uuid string, 
 		return nil, err
 	}
 	return &result, nil
-}
-
-func (s *managedDatabaseService) GetMetrics(ctx context.Context, uuid string, opts *ManagedDatabaseMetricsOptions) (*ManagedDatabaseMetrics, error) {
-	path := mdbPath(uuid, "metrics")
-	if opts != nil {
-		v := url.Values{}
-		if len(opts.Metrics) > 0 {
-			v.Set("metrics", strings.Join(opts.Metrics, ","))
-		}
-		if opts.TimeRange != "" {
-			v.Set("time_range", opts.TimeRange)
-		}
-		if len(v) > 0 {
-			path += "?" + v.Encode()
-		}
-	}
-	var metrics ManagedDatabaseMetrics
-	if err := s.client.get(ctx, path, &metrics); err != nil {
-		return nil, err
-	}
-	return &metrics, nil
 }
 
 func (s *managedDatabaseService) ListDatabases(ctx context.Context, uuid string) ([]ManagedDatabaseLogicalDatabase, error) {

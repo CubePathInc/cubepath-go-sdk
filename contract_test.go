@@ -414,6 +414,15 @@ func TestContractKubernetesNodeMetrics(t *testing.T) {
 	assertJSONEqual(t, f.id, got, f.rest)
 }
 
+func TestContractManagedDatabaseMetrics(t *testing.T) {
+	f := loadFixture(t, "managed-database-metrics")
+	got := graphqlCase(t, f, nil, nil, nil, func(c *Client) (interface{}, error) {
+		return c.ManagedDatabases.GetMetrics(context.Background(), f.vars("uuid"),
+			&ManagedDatabaseMetricsOptions{Metrics: strings.Split(f.qString("metrics"), ","), TimeRange: f.qString("time_range")})
+	})
+	assertJSONEqual(t, f.id, got, f.rest)
+}
+
 func TestContractObjectStorageDeliveries(t *testing.T) {
 	f := loadFixture(t, "object-storage-event-deliveries")
 	got := graphqlCase(t, f, nil, nil, nil, func(c *Client) (interface{}, error) {

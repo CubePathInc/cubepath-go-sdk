@@ -86,10 +86,6 @@ func TestEndpointRoutes(t *testing.T) {
 			_, err := c.ManagedDatabases.UpdateConfig(ctx, "m1", map[string]interface{}{"max_connections": 200})
 			return err
 		}, "PATCH", "/managed-databases/m1/config", "", map[string]interface{}{"params": map[string]interface{}{"max_connections": 200.0}}},
-		{"mdb metrics", 200, `{"start":1,"end":2,"metrics":{}}`, func(c *Client) error {
-			_, err := c.ManagedDatabases.GetMetrics(ctx, "m1", &ManagedDatabaseMetricsOptions{Metrics: []string{"cpu", "memory"}, TimeRange: "24h"})
-			return err
-		}, "GET", "/managed-databases/m1/metrics", "metrics=cpu%2Cmemory&time_range=24h", nil},
 		{"mdb databases", 200, `[]`, func(c *Client) error { _, err := c.ManagedDatabases.ListDatabases(ctx, "m1"); return err },
 			"GET", "/managed-databases/m1/databases", "", nil},
 		{"mdb database create", 201, `{"uuid":"d1"}`, func(c *Client) error { _, err := c.ManagedDatabases.CreateDatabase(ctx, "m1", "app"); return err },
@@ -544,15 +540,6 @@ func TestManagedDatabaseDecodes(t *testing.T) {
 	}
 	if rec.Path != "/managed-databases/m1" || db.Engine != "postgresql" || *db.EndpointPort != 5432 || db.Plan.MaxReplicas != 5 || db.Location.LocationName != "eu-bcn-1" || !db.Protected || db.Label != nil {
 		t.Fatalf("decoded %+v", db)
-	}
-
-	c = newTestClient(t, 200, `{"start":1,"end":2,"metrics":{"cpu":[[1,0.5],[2,1]],"memory":[]}}`, &rec)
-	m, err := c.ManagedDatabases.GetMetrics(context.Background(), "m1", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rec.Query != "" || m.Metrics["cpu"][1][1] != 1 || len(m.Metrics["memory"]) != 0 {
-		t.Fatalf("decoded %+v", m)
 	}
 }
 

@@ -289,6 +289,52 @@ func TestKubernetesRangesAndNodeLookup(t *testing.T) {
 	}
 }
 
+func TestManagedDatabaseMetricsVariablesAndErrors(t *testing.T) {
+	api, c := newFakeAPI(t, constGraphQL(`{"data":{"managedDatabase":{"metrics":{"start":1,"end":2,"step":30,"series":[{"name":"up","unit":"RATIO","points":[]},{"name":"cpu","unit":"RATIO","points":[{"ts":1,"value":0.5}]}]}}}}`))
+	m, err := c.ManagedDatabases.GetMetrics(context.Background(), "m1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := api.graphqlRequests()[0].Vars; v["range"] != "H1" || v["uuid"] != "m1" || v["metrics"] != nil {
+		t.Errorf("defaults: %v", v)
+	}
+	if m.Step != 30 || len(m.Metrics["up"]) != 0 || m.Metrics["up"] == nil || m.Metrics["cpu"][0] != [2]float64{1, 0.5} {
+		t.Errorf("got %+v", m)
+	}
+	if _, err := c.ManagedDatabases.GetMetrics(context.Background(), "m1", &ManagedDatabaseMetricsOptions{TimeRange: "7d", Metrics: []string{"cpu"}}); err != nil {
+		t.Fatal(err)
+	}
+	if v := api.graphqlRequests()[1].Vars; v["range"] != "D7" || !reflect.DeepEqual(v["metrics"], []interface{}{"cpu"}) {
+		t.Errorf("arguments: %v", v)
+	}
+	// A range that GraphQL has no enum for never reaches the API.
+	if _, err := c.ManagedDatabases.GetMetrics(context.Background(), "m1", &ManagedDatabaseMetricsOptions{TimeRange: "2h"}); err == nil || len(api.graphqlRequests()) != 2 {
+		t.Errorf("a range that does not exist must fail locally: %v", err)
+	}
+	for _, r := range api.requests {
+		if strings.Contains(r.Path, "/managed-databases") {
+			t.Errorf("no REST fallback: %s", r.Path)
+		}
+	}
+}
+
+func TestManagedDatabaseMetricsNotFoundAndErrors(t *testing.T) {
+	_, c := newFakeAPI(t, constGraphQL(`{"data":{"managedDatabase":null}}`))
+	if _, err := c.ManagedDatabases.GetMetrics(context.Background(), "m1", nil); !IsNotFound(err) {
+		t.Errorf("want a 404, got %v", err)
+	}
+	_, c = newFakeAPI(t, constGraphQL(`{"data":null,"errors":[{"message":"Metric 'x' is not supported.","extensions":{"code":"BAD_USER_INPUT"}}]}`))
+	_, err := c.ManagedDatabases.GetMetrics(context.Background(), "m1", &ManagedDatabaseMetricsOptions{Metrics: []string{"x"}})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != 400 || apiErr.Code != "BAD_USER_INPUT" || !IsBadRequest(err) {
+		t.Errorf("got %v", err)
+	}
+	_, c = newFakeAPI(t, constGraphQL(`{"data":null,"errors":[{"message":"down","extensions":{"code":"METRICS_UNAVAILABLE"}}]}`))
+	if _, err := c.ManagedDatabases.GetMetrics(context.Background(), "m1", nil); !errors.As(err, &apiErr) || apiErr.StatusCode != 503 {
+		t.Errorf("got %v", err)
+	}
+}
+
 func TestDDoSCaptureEmptyCountryAndPayloadAreNull(t *testing.T) {
 	api, c := newFakeAPI(t, constGraphQL(`{"data":{"ddosTrafficCapture":[{"tsUs":1,"node":null,"srcIp":"198.51.100.1","dstIp":"192.0.2.1","srcCountry":"","srcPort":1,"dstPort":2,"protocol":"UDP","mitigationName":null,"isDrop":false,"packetLen":10,"ttl":5,"sampleRate":null,"tcpFlags":null,"icmpType":null,"icmpCode":null,"payloadLen":null,"payload":""}]}}`))
 	two := 2
