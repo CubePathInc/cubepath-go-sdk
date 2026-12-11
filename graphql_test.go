@@ -138,7 +138,7 @@ func TestCDNMetricsFilters(t *testing.T) {
 func TestCDNMetricsInvalidInputNeverReachesTheAPI(t *testing.T) {
 	api, c := newFakeAPI(t, constGraphQL(`{"data":{}}`))
 	for name, call := range map[string]func() error{
-		"unknown metric": func() error { _, err := c.CDN.GetMetrics(context.Background(), "z1", "waf", nil); return err },
+		"unknown metric": func() error { _, err := c.CDN.GetMetrics(context.Background(), "z1", "nope", nil); return err },
 		"status range": func() error {
 			_, err := c.CDN.GetMetrics(context.Background(), "z1", CDNMetricTopURLs, &CDNMetricsParams{StatusRange: "9xx"})
 			return err
@@ -454,5 +454,60 @@ func TestDDoSWindowEndsAtTheExactInstant(t *testing.T) {
 	g := api2.graphqlRequests()[0].Vars["filter"].(map[string]interface{})
 	if g["startTime"] != 100.0 || g["endTime"] != 161.0 {
 		t.Errorf("stats window %v %v, want 100 and 161", g["startTime"], g["endTime"])
+	}
+}
+
+// F11-R-05: waf and waf/events were served by the PHP SDK only; the four SDKs now have the same surface.
+func TestCDNWAFReportsUseTheCdnWafFields(t *testing.T) {
+	waf := `{"data":{"summary":{"evaluated":950000,"flagged":630,"wouldBlock":210,"blocked":45,"skipped":2000,"ruleset":"managed@2026.11","notes":["log mode"]},` +
+		`"rules":[{"ruleId":"942100","category":"sqli","description":"SQL injection","hits":410}],` +
+		`"paths":[{"path":"/search","hits":380}],"countries":[{"country":"US","hits":300}]}}`
+	events := `{"data":{"cdnWafEvents":[{"timestampMs":1796118072345,"host":"www.shop.example","method":"GET","path":"/search","status":200,` +
+		`"country":"US","asn":64497,"clientIp":null,"score":8,"wouldBlock":true,"ruleIds":["942100"],"ruleset":"managed@2026.11","requestId":"r1","pop":"AMS"}]}}`
+	api, c := newFakeAPI(t, func(q string, _ map[string]interface{}) string {
+		if strings.Contains(q, "cdnWafEvents") {
+			return events
+		}
+		return waf
+	})
+	raw, err := c.CDN.GetMetrics(context.Background(), "z1", CDNMetricWAF, &CDNMetricsParams{Minutes: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]interface{}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out["ruleset"] != "managed@2026.11" || out["period_minutes"] != 30.0 || out["evaluated"] != 950000.0 || out["would_block"] != 210.0 {
+		t.Errorf("waf summary %v", out)
+	}
+	rules := out["top_rules"].([]interface{})[0].(map[string]interface{})
+	if rules["rule_id"] != "942100" || rules["category"] != "sqli" {
+		t.Errorf("top_rules %v", rules)
+	}
+	if out["top_countries"].([]interface{})[0].(map[string]interface{})["country"] != "US" {
+		t.Errorf("top_countries %v", out["top_countries"])
+	}
+	if got := api.graphqlRequests()[0].Vars; !reflect.DeepEqual(got, map[string]interface{}{"zoneUuid": "z1", "minutes": 30.0}) {
+		t.Errorf("waf variables %v", got)
+	}
+
+	raw, err = c.CDN.GetMetrics(context.Background(), "z1", CDNMetricWAFEvents, &CDNMetricsParams{Minutes: 30, Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out = nil
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	ev := out["events"].([]interface{})[0].(map[string]interface{})
+	if ev["timestamp"] != "2026-12-01T09:41:12.345Z" || ev["client_ip"] != nil || ev["pop"] != "AMS" {
+		t.Errorf("event %v", ev)
+	}
+	if out["visitor_data_visible"] != false {
+		t.Errorf("visitor_data_visible %v", out["visitor_data_visible"])
+	}
+	if got := api.graphqlRequests()[1].Vars; !reflect.DeepEqual(got, map[string]interface{}{"zoneUuid": "z1", "minutes": 30.0, "limit": 2.0, "minScore": 0.0}) {
+		t.Errorf("events variables %v", got)
 	}
 }

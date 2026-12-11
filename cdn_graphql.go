@@ -317,6 +317,9 @@ func cdnFilter(p *CDNMetricsParams, omit []string) (map[string]interface{}, erro
 
 // runCDNReport runs one report and returns its REST-shaped JSON.
 func (c *Client) runCDNReport(ctx context.Context, metricType, zoneUUID string, p *CDNMetricsParams) (json.RawMessage, error) {
+	if metricType == CDNMetricWAF || metricType == CDNMetricWAFEvents {
+		return c.runCDNWAF(ctx, metricType, zoneUUID, p)
+	}
 	r, ok := cdnReports[metricType]
 	if !ok {
 		return nil, badParam("unknown CDN metric %q", metricType)

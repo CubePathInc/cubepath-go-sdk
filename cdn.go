@@ -41,7 +41,8 @@ type CDNService interface {
 	// GetMetrics returns one analytics report of the zone as raw JSON. metricType is one of
 	// the CDNMetric constants. The report is read through the GraphQL API and has the keys the
 	// REST route had, except the zone "domain" and the window "from" and "to" (only the summary
-	// carries its window), which GraphQL does not return.
+	// carries its window), which GraphQL does not return. CDNMetricWAFEvents takes Limit (default 50)
+	// and MinScore; its client_ip is null without the cdn_visitors:view permission.
 	GetMetrics(ctx context.Context, zoneUUID string, metricType string, params *CDNMetricsParams) (json.RawMessage, error)
 
 	// Actions
@@ -94,6 +95,8 @@ const (
 	CDNMetricPOPs           = "pops"
 	CDNMetricFileExtensions = "file-extensions"
 	CDNMetricTopJa4         = "top-ja4"
+	CDNMetricWAF            = "waf"
+	CDNMetricWAFEvents      = "waf/events"
 )
 
 // Values of the action of a firewall rule (action_config.action of the firewall_ip,
@@ -395,6 +398,7 @@ type CDNMetricsParams struct {
 	IntervalSeconds int    `json:"interval_seconds,omitempty"`
 	GroupBy         string `json:"group_by,omitempty"`
 	Limit           int    `json:"limit,omitempty"`
+	MinScore        int    `json:"min_score,omitempty"` // CDNMetricWAFEvents only: lowest score returned
 	Country         string `json:"country,omitempty"`
 	ASN             string `json:"asn,omitempty"`
 	Status          string `json:"status,omitempty"`
