@@ -69,6 +69,7 @@ derived that has no GraphQL field is in the note of the route.
 | `GET /kubernetes/{cluster}/metrics` | `kubernetesCluster` | `kubernetes-metrics/` | cubecli, go-sdk, node-sdk, php-sdk, python-sdk, ansible |
 | `GET /kubernetes/{cluster}/nodes/worker-1/metrics` | `kubernetesCluster` | `kubernetes-node-metrics/` | cubecli, go-sdk, node-sdk, php-sdk, python-sdk, ansible |
 | `GET /managed-databases/{database}/metrics` | `managedDatabase` | `managed-database-metrics/` | cubecli, go-sdk, node-sdk, php-sdk, python-sdk, ansible |
+| `GET /managed-databases/{database}` | `managedDatabase` | `managed-database-detail/` | cubecli, ansible |
 | `GET /object-storage/event-destinations/{destination}/deliveries` | `objectStorageEventDeliveries` | `object-storage-event-deliveries/` | cubecli, go-sdk, node-sdk, php-sdk, python-sdk, dashboard |
 | `GET /object-storage/usage` | `objectStorageUsage` | `object-storage-usage/` | cubecli, go-sdk, node-sdk, php-sdk, python-sdk, terraform, ansible, skills, dashboard |
 | `GET /tools/network-latency` | `networkLatency` | `tools-network-latency/` | web-v2 |
@@ -82,12 +83,14 @@ Routes of annex B that have no external consumer (`rule-impact`, `attack-inciden
 
 `scripts/sync-restshape.sh` copies the fixtures to the public repos of `/home/devops/cubepath-repos-public` (and the
 two private ones that use them) at the path each uses, keeping only the routes whose consumers include that repo. It
-never commits and does nothing without `--apply`:
+never commits and does nothing without `--apply`. The two private repos (dashboard, web-v2) are only written when
+`--private-root DIR` says where they live (no default, so the main checkouts are never touched by accident); without
+it they are skipped with a message:
 
 ```
 scripts/sync-restshape.sh                 # shows what it would copy
 scripts/sync-restshape.sh --apply         # copies
-scripts/sync-restshape.sh --repos-root DIR --apply
+scripts/sync-restshape.sh --repos-root DIR --private-root DIR --apply
 ```
 
 Regenerate nothing by hand: a fixture is edited in this directory and synced again. The test
@@ -121,7 +124,7 @@ error_rate ((failed + status5xx) * 100 / originRequests) and the two offload per
 
 ### `cdn-metrics-origin-servers`
 
-share_pct and error_rate are derived by REST; the origin_uuid/origin_name/priority/weight/health_* fields are joined from MySQL by REST (match_servers) and null here: GraphQL cdnOriginServers has no such fields in the contract (it is an impossible 1:1 until a match is added). last_seen (RFC 3339) is lastSeenMs (Unix ms). answered is origin_requests - failed.
+share_pct (one decimal, as the handler rounds it) and error_rate are derived by REST; the origin_uuid/origin_name/priority/weight/health_* fields are joined from MySQL by REST (match_servers) and null here: GraphQL cdnOriginServers has no such fields in the contract (it is an impossible 1:1 until a match is added). last_seen (RFC 3339 to the second, no milliseconds) is lastSeenMs (Unix ms). answered is origin_requests - failed.
 
 ### `cdn-metrics-origin-timeseries`
 
@@ -145,7 +148,7 @@ asn_name is organization. REST falls back to 'AS<n>' for an empty name; GraphQL 
 
 ### `cdn-metrics-top-countries`
 
-country_code is country (ISO alpha-2); country_name has no GraphQL field: the client maps the code to a name (Intl.DisplayNames or its own table).
+country_code is country (ISO alpha-2); country_name has no GraphQL field and the REST route fills it with the same code (country_name = country in cubepath-api), so there is no name to recover: a client that wants a display name maps the code itself (Intl.DisplayNames or its own table) and must not expect the REST one.
 
 ### `cdn-metrics-top-ips`
 
@@ -177,7 +180,7 @@ by is lower case in REST and the enum CdnSecurityTopBy in GraphQL. domain, perio
 
 ### `cdn-security-events`
 
-REST action, rule_kind, rule_uuid, rule_name, rule_type are resolved by cubepath-api from the reason and the rule matcher (action_for_reason, RuleResolver): GraphQL returns blockReason and rule (raw matcher) and the client resolves them. next_cursor (opaque string) is nextCursor (timestampMs, requestId) passed as `after`. retention_days has no GraphQL field. REST ja4 null is '' in GraphQL for a row with no fingerprint. The cursor of this fixture is the base64url of {t,i} the REST route builds.
+REST action, rule_kind, rule_uuid, rule_name, rule_type are resolved by cubepath-api from the reason and the rule matcher (action_for_reason, RuleResolver): GraphQL returns blockReason and rule (raw matcher) and the client resolves them. In these fixtures both events have an empty rule and a reason that is not a system one, so RuleResolver.resolve gives rule_kind unknown (system is only for waf, the managed rules and empty_ua without a rule). REST bot_score (1 to 99, null when the request had no browser signals) has NO GraphQL field: CdnSecurityEvent of the frozen contract has no botScore, so a client that moves to GraphQL loses it. It is a known loss, not a translation (an additive field would fix it, the contract is not changed here). next_cursor (opaque string) is nextCursor (timestampMs, requestId) passed as `after`. retention_days has no GraphQL field. REST ja4 null is '' in GraphQL for a row with no fingerprint. The cursor of this fixture is the base64url of {t,i} the REST route builds.
 
 ### `cdn-security-timeline`
 
@@ -197,11 +200,15 @@ The REST `metrics` object (name -> [[ts, value]]) is series[] ({name, unit, poin
 
 ### `kubernetes-node-metrics`
 
-The node is one element of KubernetesCluster.nodes (filter by name in the client). Kubelet series are renamed: cpu_m (millicores) becomes cpu_usage (RATIO of the allocatable CPU: cpu_m / 2000 in this fixture, 2000 m being the node's allocatable), mem_bytes becomes memory_usage (same bytes), ready is the same. The REST vps_* series come from nodes.vps.metrics (names without the vps_ prefix; only cpu_usage is shown). The vps selection uses the VPSMetric enum value CPU_USAGE.
+The node is one element of KubernetesCluster.nodes (filter by name in the client). Kubelet series are renamed: cpu_m (millicores) becomes cpu_usage (RATIO of the allocatable CPU: cpu_m / 2000 in this fixture, 2000 m being the node's allocatable), mem_bytes becomes memory_usage (same bytes), ready is the same. The REST route always returns the six vps_* series (VPS_METRICS: cpu_usage, disk_read_usage, disk_write_usage, network_receive_usage, network_transmit_usage, memory_usage) next to the kubelet ones; they come from nodes.vps.metrics (names without the vps_ prefix). GraphQL returns only what `metrics:` lists, so a client that must give the same output as REST asks for all six VPSMetric values (CPU_USAGE, DISK_READ, DISK_WRITE, NETWORK_RECEIVE, NETWORK_TRANSMIT, MEMORY_USAGE), as this query does; asking only for [CPU_USAGE] drops five series.
 
 ### `managed-database-metrics`
 
 The REST `metrics` object (name -> [[ts, value]]) is series[] ({name, unit, points}) of ManagedDatabase.metrics; time_range 1h is TimeRange H1 (only 1h 3h 6h 12h 24h 3d 7d 30d exist) and the `metrics` list is the `metrics` argument (null = the default list of the engine). Same series names. start, end and step are the same. B.2: the route is deleted after F15.
+
+### `managed-database-detail`
+
+Only the blocks F15 replaces: engine_version, health, metrics_available and nodes (the rest of the detail stays REST: name, plan, endpoint, backups...). camelCase becomes snake_case, polledAt, lastArchivedTs and the other timestamps stay Unix seconds, `details` is a dict in REST holding only the keys the engine has (the null ones of the flat GraphQL type are left out). In ClickHouse and Kafka the fields are the service's, as REST.
 
 ### `object-storage-event-deliveries`
 
