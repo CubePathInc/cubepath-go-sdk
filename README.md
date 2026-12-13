@@ -973,8 +973,16 @@ stats, err := client.DDoSMitigation.GetTrafficStats(ctx, &cubepath.DDoSTrafficSt
 
 ### Cloud Alerts
 
-Alerts watch a metric of a VPS, baremetal server or availability group and notify a channel
-(or create/destroy a VPS) when a threshold is crossed.
+Alerts watch a signal of a resource and notify a channel (or create/destroy a VPS) when a
+threshold is crossed or, for the signals that are a state of the resource, when it gets into
+a bad state. `AlertCatalog` lists what can be watched: the targets, their signals, units,
+threshold ranges and defaults. Operator and Threshold are optional on a `state` signal.
+
+Upgrading to v0.17.0 breaks code that builds or mocks these types: `CreateCloudAlertRequest.Threshold`
+is now a `*float64` (it can be nil on a `state` signal), `CloudAlert.Threshold` and the list
+items keep their type, and `CloudAlertService` has a new method, `AlertCatalog`, so a type that
+implements the interface must add it. `DurationSeconds` and `CooldownSeconds` left at 0 are
+not sent and the API uses 300 and 600 seconds.
 
 ```go
 channel, err := client.CloudAlerts.CreateNotificationChannel(ctx, &cubepath.CreateNotificationChannelRequest{
@@ -990,11 +998,13 @@ alert, err := client.CloudAlerts.Create(ctx, &cubepath.CreateCloudAlertRequest{
     TargetID:   "12345",
     MetricType: cubepath.CloudAlertMetricCPU,
     Operator:   cubepath.CloudAlertOperatorGreaterThan,
-    Threshold:  90,
+    Threshold:  &threshold, // threshold := 90.0
     Actions: []cubepath.CloudAlertActionRequest{
         {ActionType: cubepath.CloudAlertActionNotify, NotificationChannelID: channel.ID},
     },
 })
+
+catalog, err := client.CloudAlerts.AlertCatalog(ctx)
 
 disabled := "disabled"
 _, err = client.CloudAlerts.Update(ctx, alert.ID, &cubepath.UpdateCloudAlertRequest{Status: &disabled})

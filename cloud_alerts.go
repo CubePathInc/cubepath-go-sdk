@@ -8,10 +8,16 @@ import (
 )
 
 // CloudAlertService handles communication with the Cloud Alerts related methods of the CubePath
-// API: alerts that watch a metric of a VPS, a baremetal server or an availability group and
-// run actions (notify a channel, create or destroy a VPS) when a threshold is crossed, and
-// the notification channels they use.
+// API: alerts that watch a signal of a resource (a VPS, a baremetal server, a Kubernetes
+// cluster, a load balancer...) and run actions (notify a channel, create or destroy a VPS) when
+// a threshold is crossed or the resource gets into a bad state, and the notification channels
+// they use. What can be watched is served by the API: see AlertCatalog.
 type CloudAlertService interface {
+	// AlertCatalog returns what can be watched: for each kind of resource, its signals with
+	// their unit, threshold range, operators and the values a form should start with. It is the
+	// same for every account.
+	AlertCatalog(ctx context.Context) (*AlertCatalog, error)
+
 	// Alerts
 	List(ctx context.Context, opts *CloudAlertListOptions) ([]CloudAlertSummary, error)
 	Get(ctx context.Context, alertID string) (*CloudAlert, error)
@@ -32,14 +38,24 @@ type CloudAlertService interface {
 	DeleteNotificationChannel(ctx context.Context, channelID string) error
 }
 
-// Cloud Alert target types.
+// Cloud Alert target types. The API is the source of truth for what can be watched (see
+// AlertCatalog): these constants are a convenience, any other value is sent as is and the API
+// answers whether it is valid.
 const (
-	CloudAlertTargetVPS               = "vps"
-	CloudAlertTargetBaremetal         = "baremetal"
-	CloudAlertTargetAvailabilityGroup = "availability_group"
+	CloudAlertTargetVPS                 = "vps"
+	CloudAlertTargetBaremetal           = "baremetal"
+	CloudAlertTargetAvailabilityGroup   = "availability_group"
+	CloudAlertTargetObjectStorageBucket = "object_storage_bucket"
+	CloudAlertTargetOrganization        = "organization"
+	CloudAlertTargetManagedDatabase     = "managed_database"
+	CloudAlertTargetKubernetesCluster   = "kubernetes_cluster"
+	CloudAlertTargetLoadBalancer        = "load_balancer"
+	CloudAlertTargetNATGateway          = "nat_gateway"
+	CloudAlertTargetCDNZone             = "cdn_zone"
 )
 
-// Cloud Alert metrics.
+// Cloud Alert metrics of the first targets. Signals of the other targets (and new ones) are
+// listed by AlertCatalog and are plain strings.
 const (
 	CloudAlertMetricCPU        = "cpu"
 	CloudAlertMetricRAM        = "ram"
@@ -55,6 +71,13 @@ const (
 	CloudAlertOperatorGreaterThanEqual = "gte"
 	CloudAlertOperatorLessThanEqual    = "lte"
 	CloudAlertOperatorEqual            = "eq"
+)
+
+// Cloud Alert rule kinds: a threshold the customer chose, or a state of the resource
+// (operator "eq" and threshold 1, nothing to choose).
+const (
+	CloudAlertRuleKindThreshold = "threshold"
+	CloudAlertRuleKindState     = "state"
 )
 
 // Cloud Alert action types.
@@ -91,13 +114,17 @@ type CloudAlertAction struct {
 
 // CloudAlertSummary represents an alert in a list.
 type CloudAlertSummary struct {
-	ID           string  `json:"id"`
-	ProjectID    int     `json:"project_id"`
-	Name         string  `json:"name"`
-	Description  *string `json:"description"`
-	TargetType   string  `json:"target_type"`
-	TargetID     string  `json:"target_id"`
-	MetricType   string  `json:"metric_type"`
+	ID          string  `json:"id"`
+	ProjectID   int     `json:"project_id"`
+	Name        string  `json:"name"`
+	Description *string `json:"description"`
+	TargetType  string  `json:"target_type"`
+	TargetID    string  `json:"target_id"`
+	// TargetName is the name of the watched resource, when it has one.
+	TargetName *string `json:"target_name"`
+	MetricType string  `json:"metric_type"`
+	// RuleKind is "threshold" or "state" (see CloudAlertRuleKindState).
+	RuleKind     string  `json:"rule_kind"`
 	Operator     string  `json:"operator"`
 	Threshold    float64 `json:"threshold"`
 	Status       string  `json:"status"`
@@ -108,18 +135,22 @@ type CloudAlertSummary struct {
 // CloudAlert represents an alert with its actions. DurationSeconds is how long the condition
 // must hold before the alert fires and CooldownSeconds the minimum time between two firings.
 type CloudAlert struct {
-	ID              string             `json:"id"`
-	ProjectID       int                `json:"project_id"`
-	Name            string             `json:"name"`
-	Description     *string            `json:"description"`
-	TargetType      string             `json:"target_type"`
-	TargetID        string             `json:"target_id"`
-	MetricType      string             `json:"metric_type"`
-	Operator        string             `json:"operator"`
-	Threshold       float64            `json:"threshold"`
-	DurationSeconds int                `json:"duration_seconds"`
-	CooldownSeconds int                `json:"cooldown_seconds"`
-	Status          string             `json:"status"`
+	ID              string  `json:"id"`
+	ProjectID       int     `json:"project_id"`
+	Name            string  `json:"name"`
+	Description     *string `json:"description"`
+	TargetType      string  `json:"target_type"`
+	TargetID        string  `json:"target_id"`
+	TargetName      *string `json:"target_name"`
+	MetricType      string  `json:"metric_type"`
+	RuleKind        string  `json:"rule_kind"`
+	Operator        string  `json:"operator"`
+	Threshold       float64 `json:"threshold"`
+	DurationSeconds int     `json:"duration_seconds"`
+	CooldownSeconds int     `json:"cooldown_seconds"`
+	Status          string  `json:"status"`
+	// State is what the alert is doing now: "ok", "firing", "no_data" or "disabled".
+	State           string             `json:"state"`
 	LastTriggeredAt *string            `json:"last_triggered_at"`
 	LastResolvedAt  *string            `json:"last_resolved_at"`
 	CreatedAt       string             `json:"created_at"`
@@ -139,8 +170,13 @@ type CloudAlertActionRequest struct {
 }
 
 // CreateCloudAlertRequest represents a request to create an alert. TargetID is the VPS id, the
-// baremetal server uuid or the availability group uuid. DurationSeconds defaults to 300 and
-// CooldownSeconds to 600 when 0.
+// baremetal server uuid, the availability group uuid, the cluster, load balancer, NAT gateway
+// or CDN zone uuid, and so on: the catalog tells which id each target takes. MetricType is a key
+// of the catalog. Operator and Threshold are required for a threshold signal; leave both empty
+// (Threshold nil) on a "state" signal, whose condition is fixed. When DurationSeconds and
+// CooldownSeconds are 0 they are not sent and the API uses 300 and 600 seconds, whatever the
+// signal; the defaults of a signal in the catalog (AlertCatalogDefaults) are not applied by the
+// client, so pass them if you want them.
 type CreateCloudAlertRequest struct {
 	ProjectID       int                       `json:"project_id"`
 	Name            string                    `json:"name"`
@@ -148,8 +184,8 @@ type CreateCloudAlertRequest struct {
 	TargetType      string                    `json:"target_type"`
 	TargetID        string                    `json:"target_id"`
 	MetricType      string                    `json:"metric_type"`
-	Operator        string                    `json:"operator"`
-	Threshold       float64                   `json:"threshold"`
+	Operator        string                    `json:"operator,omitempty"`
+	Threshold       *float64                  `json:"threshold,omitempty"`
 	DurationSeconds int                       `json:"duration_seconds,omitempty"`
 	CooldownSeconds int                       `json:"cooldown_seconds,omitempty"`
 	Actions         []CloudAlertActionRequest `json:"actions"`
@@ -210,8 +246,69 @@ type UpdateNotificationChannelRequest struct {
 	Enabled *bool                  `json:"enabled,omitempty"`
 }
 
+// AlertCatalog is what can be watched with Cloud Alerts.
+type AlertCatalog struct {
+	Version int                  `json:"version"`
+	Targets []AlertCatalogTarget `json:"targets"`
+	// Limits holds the lowest and highest value accepted for duration_seconds,
+	// cooldown_seconds and renotify_seconds.
+	Limits map[string][]int `json:"limits"`
+}
+
+// AlertCatalogTarget is a kind of resource that can be watched: the value of target_type, the
+// kind of id target_id takes (for example "vps_id" or "kubernetes_cluster_uuid") and its signals.
+type AlertCatalogTarget struct {
+	Type    string               `json:"type"`
+	IDKind  string               `json:"id_kind"`
+	Signals []AlertCatalogSignal `json:"signals"`
+}
+
+// AlertCatalogSignal is something that can be watched on a target; Key is the value of
+// metric_type. Kind is "threshold" or "state". Range is the lowest and highest threshold
+// accepted. Fixed is only set on a "state" signal. Engines is only set on a managed database
+// signal that does not apply to every engine.
+type AlertCatalogSignal struct {
+	Key               string               `json:"key"`
+	Kind              string               `json:"kind"`
+	Unit              string               `json:"unit"`
+	Range             []float64            `json:"range"`
+	RangeMinExclusive bool                 `json:"range_min_exclusive"`
+	Operators         []string             `json:"operators"`
+	Defaults          AlertCatalogDefaults `json:"defaults"`
+	Hysteresis        float64              `json:"hysteresis"`
+	Monthly           bool                 `json:"monthly"`
+	Suggested         bool                 `json:"suggested"`
+	SuggestOrder      *int                 `json:"suggest_order"`
+	Fixed             *AlertCatalogFixed   `json:"fixed,omitempty"`
+	Engines           []string             `json:"engines,omitempty"`
+}
+
+// AlertCatalogDefaults are the values a form starts with. Threshold is nil on a signal with no
+// sensible starting value: the customer has to choose one.
+type AlertCatalogDefaults struct {
+	Operator        string   `json:"operator"`
+	Threshold       *float64 `json:"threshold"`
+	DurationSeconds int      `json:"duration_seconds"`
+	CooldownSeconds int      `json:"cooldown_seconds"`
+	Severity        string   `json:"severity"`
+}
+
+// AlertCatalogFixed is the condition a "state" signal always has.
+type AlertCatalogFixed struct {
+	Operator  string  `json:"operator"`
+	Threshold float64 `json:"threshold"`
+}
+
 type cloudAlertService struct {
 	client *Client
+}
+
+func (s *cloudAlertService) AlertCatalog(ctx context.Context) (*AlertCatalog, error) {
+	var catalog AlertCatalog
+	if err := s.client.get(ctx, "/triggers/catalog", &catalog); err != nil {
+		return nil, err
+	}
+	return &catalog, nil
 }
 
 func (s *cloudAlertService) List(ctx context.Context, opts *CloudAlertListOptions) ([]CloudAlertSummary, error) {

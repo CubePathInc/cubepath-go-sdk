@@ -43,6 +43,7 @@ func newRawTestClient(t *testing.T, status int, response string, rec *rawRecorde
 // TestEndpointRoutes checks the method, path, query and body each new call sends.
 func TestEndpointRoutes(t *testing.T) {
 	ctx := context.Background()
+	threshold90 := 90.0
 	two := 2
 	yes := true
 	cases := []struct {
@@ -205,11 +206,19 @@ func TestEndpointRoutes(t *testing.T) {
 			return err
 		}, "GET", "/triggers/", "project_id=3&status=enabled", nil},
 		{"alerts create", 201, `{"id":"t1"}`, func(c *Client) error {
-			_, err := c.CloudAlerts.Create(ctx, &CreateCloudAlertRequest{ProjectID: 3, Name: "cpu", TargetType: CloudAlertTargetVPS, TargetID: "10", MetricType: CloudAlertMetricCPU, Operator: CloudAlertOperatorGreaterThan, Threshold: 90,
+			_, err := c.CloudAlerts.Create(ctx, &CreateCloudAlertRequest{ProjectID: 3, Name: "cpu", TargetType: CloudAlertTargetVPS, TargetID: "10", MetricType: CloudAlertMetricCPU, Operator: CloudAlertOperatorGreaterThan, Threshold: &threshold90,
 				Actions: []CloudAlertActionRequest{{ActionType: CloudAlertActionNotify, NotificationChannelID: "n1"}}})
 			return err
 		}, "POST", "/triggers/", "", map[string]interface{}{"project_id": 3.0, "name": "cpu", "target_type": "vps", "target_id": "10", "metric_type": "cpu", "operator": "gt", "threshold": 90.0,
 			"actions": []interface{}{map[string]interface{}{"action_type": "notify", "notificator_id": "n1", "order": 0.0}}}},
+		{"alerts create state", 201, `{"id":"t2","rule_kind":"state"}`, func(c *Client) error {
+			_, err := c.CloudAlerts.Create(ctx, &CreateCloudAlertRequest{ProjectID: 3, Name: "memory pressure", TargetType: CloudAlertTargetKubernetesCluster, TargetID: "c1", MetricType: "node_memory_pressure",
+				Actions: []CloudAlertActionRequest{{ActionType: CloudAlertActionNotify, NotificationChannelID: "n1"}}})
+			return err
+		}, "POST", "/triggers/", "", map[string]interface{}{"project_id": 3.0, "name": "memory pressure", "target_type": "kubernetes_cluster", "target_id": "c1", "metric_type": "node_memory_pressure",
+			"actions": []interface{}{map[string]interface{}{"action_type": "notify", "notificator_id": "n1", "order": 0.0}}}},
+		{"alerts catalog", 200, `{"version":9,"targets":[],"limits":{}}`, func(c *Client) error { _, err := c.CloudAlerts.AlertCatalog(ctx); return err },
+			"GET", "/triggers/catalog", "", nil},
 		{"alerts update", 200, `{"id":"t1"}`, func(c *Client) error {
 			st := "disabled"
 			_, err := c.CloudAlerts.Update(ctx, "t1", &UpdateCloudAlertRequest{Status: &st})
@@ -609,5 +618,33 @@ func TestVPSPlansDecodeDiscountFields(t *testing.T) {
 	}
 	if ps[1].EffectivePricePerHour != nil || ps[1].DiscountPercent != nil || ps[1].DiscountLabel != nil {
 		t.Fatalf("decoded %+v", ps[1])
+	}
+}
+
+func TestAlertCatalogDecodes(t *testing.T) {
+	body := `{"version":9,"limits":{"duration_seconds":[60,3600]},"targets":[{"type":"kubernetes_cluster","id_kind":"kubernetes_cluster_uuid","signals":[
+		{"key":"node_memory_pressure","kind":"state","unit":"state","range":[1,1],"range_min_exclusive":false,"operators":["eq"],
+		 "defaults":{"operator":"eq","threshold":1,"duration_seconds":180,"cooldown_seconds":3600,"severity":"warning"},"hysteresis":0,"monthly":false,"suggested":true,"suggest_order":1,"fixed":{"operator":"eq","threshold":1}},
+		{"key":"active_connections","kind":"threshold","unit":"count","range":[0,10000000],"range_min_exclusive":true,"operators":["gt","gte"],
+		 "defaults":{"operator":"gt","threshold":null,"duration_seconds":300,"cooldown_seconds":3600,"severity":"warning"},"hysteresis":5,"monthly":false,"suggested":false,"suggest_order":null}]}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	c, err := NewClient("token", WithBaseURL(srv.URL), WithMaxRetries(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, err := c.CloudAlerts.AlertCatalog(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig := cat.Targets[0].Signals
+	if cat.Version != 9 || sig[0].Kind != "state" || sig[0].Fixed == nil || sig[0].Fixed.Threshold != 1 || *sig[0].SuggestOrder != 1 {
+		t.Fatalf("state signal decoded wrong: %+v", sig[0])
+	}
+	if sig[1].Defaults.Threshold != nil || sig[1].Fixed != nil || sig[1].SuggestOrder != nil {
+		t.Fatalf("null defaults decoded wrong: %+v", sig[1])
 	}
 }
