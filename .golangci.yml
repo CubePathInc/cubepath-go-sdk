@@ -21,6 +21,9 @@ linters-settings:
     check-blank: true
   misspell:
     locale: US
+    # "cancelled" is a value of the API (spot interruption state and event type), not a typo
+    ignore-words:
+      - cancelled
   goimports:
     local-prefixes: github.com/CubePathInc/cubepath-go-sdk
 
