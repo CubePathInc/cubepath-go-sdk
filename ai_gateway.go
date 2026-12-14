@@ -315,7 +315,7 @@ func (s *aiGatewayService) doRequestRaw(ctx context.Context, method, path string
 			}
 		}
 
-		if err := c.rateLimiter.Wait(ctx); err != nil {
+		if err := c.waitRate(ctx); err != nil {
 			return nil, err
 		}
 

@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/time/rate"
 )
 
 func TestKubernetesRegenerateKubeconfig(t *testing.T) {
@@ -104,5 +106,19 @@ func TestKubernetesWaitKubeconfigRegeneratedContext(t *testing.T) {
 	defer cancel()
 	if _, err := c.Kubernetes.WaitKubeconfigRegenerated(ctx, "k1", 3, 5*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// A wait the rate limiter refuses because it would pass the deadline is context.DeadlineExceeded too.
+func TestRateLimiterDeadlineIsDeadlineExceeded(t *testing.T) {
+	c := waitServer(t, []string{`{"uuid":"k1"}`})
+	c.rateLimiter = rate.NewLimiter(rate.Every(time.Hour), 1)
+	if _, err := c.Kubernetes.Get(context.Background(), "k1"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if _, err := c.Kubernetes.Get(ctx, "k1"); !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+		t.Fatalf("err = %v, ctx err = %v", err, ctx.Err())
 	}
 }

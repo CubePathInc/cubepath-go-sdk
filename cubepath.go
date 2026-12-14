@@ -12,6 +12,7 @@ import (
 	"math/rand"
 	"mime/multipart"
 	"net/http"
+	"strings"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -295,7 +296,7 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body interf
 			}
 		}
 
-		if err := c.rateLimiter.Wait(ctx); err != nil {
+		if err := c.waitRate(ctx); err != nil {
 			return nil, err
 		}
 
@@ -408,13 +409,27 @@ func (c *Client) post(ctx context.Context, path string, body, result interface{}
 	return c.handleResponse(resp, result)
 }
 
+// waitRate waits for a token of the rate limiter. The limiter refuses with its own error when the wait would pass
+// the deadline of ctx, also when the deadline has just passed and ctx is not marked done yet; that refusal is
+// context.DeadlineExceeded here (ctx.Err() once ctx knows), so errors.Is(err, context.DeadlineExceeded) holds.
+func (c *Client) waitRate(ctx context.Context) error {
+	err := c.rateLimiter.Wait(ctx)
+	if err != nil && strings.Contains(err.Error(), "would exceed context deadline") {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		return fmt.Errorf("%w (%v)", context.DeadlineExceeded, err)
+	}
+	return err
+}
+
 // postOnce performs a POST request exactly once: no retry on 429 or 5xx, so the caller sees the
 // API's own error (and its Retry-After). Used for actions that must not be repeated.
 func (c *Client) postOnce(ctx context.Context, path string, body, result interface{}) error {
 	if err := validateRequestPath(path); err != nil {
 		return err
 	}
-	if err := c.rateLimiter.Wait(ctx); err != nil {
+	if err := c.waitRate(ctx); err != nil {
 		return err
 	}
 	req, err := c.newRequest(ctx, http.MethodPost, path, body)
