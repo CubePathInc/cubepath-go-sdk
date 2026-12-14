@@ -3,6 +3,7 @@ package cubepath
 import (
 	"bytes"
 	"context"
+	cryptorand "crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,7 +22,7 @@ const (
 	DefaultBaseURL = "https://api.cubepath.com"
 
 	// Version is the SDK version.
-	Version = "0.18.0"
+	Version = "0.19.0"
 
 	defaultUserAgent = "cubepath-sdk-go/" + Version
 )
@@ -196,6 +197,32 @@ func (c *Client) newRequest(ctx context.Context, method, path string, body inter
 	return c.newRequestWithURL(ctx, method, c.baseURL+path, body)
 }
 
+type extraHeadersKey struct{}
+
+// withHeader returns a context whose requests carry one more header.
+func withHeader(ctx context.Context, name, value string) context.Context {
+	merged := map[string]string{name: value}
+	if old, ok := ctx.Value(extraHeadersKey{}).(map[string]string); ok {
+		for k, v := range old {
+			if k != name {
+				merged[k] = v
+			}
+		}
+	}
+	return context.WithValue(ctx, extraHeadersKey{}, merged)
+}
+
+// newIdempotencyKey returns a random UUID v4.
+func newIdempotencyKey() (string, error) {
+	var b [16]byte
+	if _, err := cryptorand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("failed to generate idempotency key: %w", err)
+	}
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:]), nil
+}
+
 // rawBody is a request body sent as is, with its own Content-Type (a multipart upload).
 type rawBody struct {
 	contentType string
@@ -227,6 +254,11 @@ func (c *Client) newRequestWithURL(ctx context.Context, method, url string, body
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", c.userAgent)
+	if extra, ok := ctx.Value(extraHeadersKey{}).(map[string]string); ok {
+		for k, v := range extra {
+			req.Header.Set(k, v)
+		}
+	}
 
 	return req, nil
 }

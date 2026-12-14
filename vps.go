@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -160,10 +161,55 @@ type NetworkInfo struct {
 }
 
 // TaskResponse represents a response with a task ID.
+//
+// A bare metal deploy paid by bank transfer answers with Status "awaiting_payment" and the
+// invoice fields below (all empty otherwise); TaskID then is the number of the task, as text.
 type TaskResponse struct {
 	TaskID  string `json:"task_id,omitempty"`
 	Message string `json:"message,omitempty"`
 	Detail  string `json:"detail,omitempty"`
+
+	Status        string  `json:"status,omitempty"`
+	PaymentMethod string  `json:"payment_method,omitempty"`
+	Hostname      string  `json:"hostname,omitempty"`
+	Model         string  `json:"model,omitempty"`
+	Location      string  `json:"location,omitempty"`
+	BillingPeriod string  `json:"billing_period,omitempty"`
+	PeriodMonths  int     `json:"period_months,omitempty"`
+	SetupFee      float64 `json:"setup_fee,omitempty"`
+	PeriodPrice   float64 `json:"period_price,omitempty"`
+	MonthlyPrice  float64 `json:"monthly_price,omitempty"`
+	AddonsPeriod  float64 `json:"addons_period,omitempty"`
+	AddonsSetup   float64 `json:"addons_setup,omitempty"`
+	Total         float64 `json:"total,omitempty"`
+	Currency      string  `json:"currency,omitempty"`
+	InvoiceNumber string  `json:"invoice_number,omitempty"`
+	DueDate       string  `json:"due_date,omitempty"`
+	// BankInfo holds the bank details to send the transfer to (same shape as the bank_info of
+	// the invoices); nil when the API has no bank account configured.
+	BankInfo map[string]interface{} `json:"bank_info,omitempty"`
+}
+
+// UnmarshalJSON accepts task_id as a string or a number.
+func (t *TaskResponse) UnmarshalJSON(data []byte) error {
+	type plain TaskResponse
+	aux := struct {
+		*plain
+		TaskID json.RawMessage `json:"task_id"`
+	}{plain: (*plain)(t)}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	t.TaskID = ""
+	if raw := strings.TrimSpace(string(aux.TaskID)); raw != "" && raw != "null" {
+		var str string
+		if json.Unmarshal(aux.TaskID, &str) == nil {
+			t.TaskID = str
+		} else {
+			t.TaskID = raw
+		}
+	}
+	return nil
 }
 
 // CreateVPSRequest represents a request to create a VPS. Label is always sent (the API

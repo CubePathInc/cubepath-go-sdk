@@ -215,6 +215,32 @@ task, err := client.Baremetal.Deploy(ctx, projectID, &cubepath.CreateBaremetalRe
     OSName:       "debian-12",
 })
 
+// Prices per billing period: every model of ListModels (and of Pricing.Get) has Prices,
+// one row per period sold (monthly, quarterly, semiannually, yearly). Price is the USD total
+// of the whole period, DiscountPercent the saving against monthly. DiscountValue and
+// DiscountType are deprecated (always 0 / "fixed"): do not compute prices from them.
+locations, err := client.Baremetal.ListModels(ctx)
+for _, p := range locations[0].Models[0].Prices {
+    fmt.Printf("%s: %.2f USD for %d months (%.2f/month, -%.0f%%)\n", p.Period, p.Price, p.Months, p.MonthlyEquivalent, p.DiscountPercent)
+}
+
+// Pay a whole period up front, by bank transfer. Nothing is charged: the API creates an
+// invoice due in 3 days and the server is delivered when the transfer arrives. An
+// Idempotency-Key header is mandatory for bank transfer: IdempotencyKey is sent, or a random
+// UUID when empty (set it yourself to retry safely). Up to 5 unpaid orders per organization.
+order, err := client.Baremetal.Deploy(ctx, projectID, &cubepath.CreateBaremetalRequest{
+    ModelName:      "c1.metal.plus",
+    LocationName:   "us-mia-1",
+    Hostname:       "db-server",
+    Password:       "secure-password",
+    BillingPeriod:  cubepath.BaremetalPeriodQuarterly,
+    PaymentMethod:  cubepath.BaremetalPaymentBankTransfer,
+    IdempotencyKey: "order-2026-12-14-db-server",
+})
+// order.Status == "awaiting_payment"; also InvoiceNumber, DueDate, Total, Currency,
+// BankInfo (may be nil), PeriodMonths, SetupFee, PeriodPrice, MonthlyPrice, ...
+fmt.Printf("Pay %.2f %s before %s, invoice %s\n", order.Total, order.Currency, order.DueDate, order.InvoiceNumber)
+
 // Power operations (start_metal, stop_metal, restart_metal)
 // bmID is the server uuid, for example "3f2a8c10-5b6d-4e7f-8a9b-0c1d2e3f4a5b"
 err = client.Baremetal.Power(ctx, bmID, "restart_metal")

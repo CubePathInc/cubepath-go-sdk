@@ -112,7 +112,31 @@ type CreateBaremetalRequest struct {
 	SSHKeyIDs      []int  `json:"ssh_key_ids,omitempty"`
 	OSName         string `json:"os_name,omitempty"`
 	DiskLayoutName string `json:"disk_layout_name,omitempty"`
+	// BillingPeriod is the period paid up front and renewed at the same period: monthly
+	// (default), quarterly, semiannually or yearly. A period is sold only when the model has a
+	// BaremetalPrice row for it.
+	BillingPeriod string `json:"billing_period,omitempty"`
+	// PaymentMethod is "card" (default, charged now) or "bank_transfer" (BaremetalPaymentBankTransfer):
+	// nothing is charged, an unpaid invoice due in 3 days is created and the server is delivered
+	// once the transfer is received. The answer then carries Status "awaiting_payment" and the
+	// invoice fields of TaskResponse.
+	PaymentMethod string `json:"payment_method,omitempty"`
+	// IdempotencyKey is sent as the Idempotency-Key header (it is not part of the body). It is
+	// mandatory for bank transfer: when empty, a random UUID is generated for the call. A retry
+	// with the same key returns the same order. Card orders send the header only when it is set.
+	IdempotencyKey string `json:"-"`
 }
+
+// Billing periods and payment methods of CreateBaremetalRequest.
+const (
+	BaremetalPeriodMonthly      = "monthly"
+	BaremetalPeriodQuarterly    = "quarterly"
+	BaremetalPeriodSemiannually = "semiannually"
+	BaremetalPeriodYearly       = "yearly"
+
+	BaremetalPaymentCard         = "card"
+	BaremetalPaymentBankTransfer = "bank_transfer"
+)
 
 // UpdateBaremetalRequest represents a request to update a baremetal server.
 type UpdateBaremetalRequest struct {
@@ -186,12 +210,30 @@ type BaremetalModelLocation struct {
 	Models       []BaremetalModelOffer `json:"models"`
 }
 
-// BaremetalModelOffer is a server model for sale. Price is the monthly price before the
-// discount (DiscountValue, of DiscountType "fixed" or "percent"); Port is in Gbps.
+// BaremetalPrice is the price of a model for one billing period. Price is the USD total of the
+// whole period, MonthlyEquivalent that total per month and DiscountPercent the saving against
+// paying monthly (0 for monthly).
+type BaremetalPrice struct {
+	// Period is monthly, quarterly, semiannually or yearly.
+	Period            string  `json:"period"`
+	Months            int     `json:"months"`
+	Price             float64 `json:"price"`
+	SetupFee          float64 `json:"setup_fee"`
+	MonthlyEquivalent float64 `json:"monthly_equivalent"`
+	DiscountPercent   float64 `json:"discount_percent"`
+}
+
+// BaremetalModelOffer is a server model for sale. Price and Setup are the monthly row of
+// Prices; Port is in Gbps.
 type BaremetalModelOffer struct {
-	ModelName      string   `json:"model_name"`
-	Price          float64  `json:"price"`
-	DiscountValue  float64  `json:"discount_value"`
+	ModelName string  `json:"model_name"`
+	Price     float64 `json:"price"`
+	// Prices has one row per billing period the model is sold with; a period without a row
+	// is not sold.
+	Prices []BaremetalPrice `json:"prices,omitempty"`
+	// Deprecated: always 0; do not compute a discounted price from it, use Prices.
+	DiscountValue float64 `json:"discount_value"`
+	// Deprecated: always "fixed"; use Prices.
 	DiscountType   string   `json:"discount_type"`
 	CPU            string   `json:"cpu"`
 	CPUSpecs       string   `json:"cpu_specs"`
@@ -229,8 +271,24 @@ type baremetalService struct {
 	client *Client
 }
 
+// Deploy orders a server. With PaymentMethod "bank_transfer" the Idempotency-Key header is sent
+// (req.IdempotencyKey, or a generated UUID) and the answer is an unpaid invoice: see
+// TaskResponse.Status "awaiting_payment" and its invoice fields.
 func (s *baremetalService) Deploy(ctx context.Context, projectID int, req *CreateBaremetalRequest) (*TaskResponse, error) {
 	var result TaskResponse
+	key := ""
+	if req != nil {
+		key = req.IdempotencyKey
+		if key == "" && req.PaymentMethod == BaremetalPaymentBankTransfer {
+			var err error
+			if key, err = newIdempotencyKey(); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if key != "" {
+		ctx = withHeader(ctx, "Idempotency-Key", key)
+	}
 	if err := s.client.post(ctx, fmt.Sprintf("/baremetal/deploy/%d", projectID), req, &result); err != nil {
 		return nil, err
 	}

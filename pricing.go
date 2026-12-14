@@ -46,17 +46,19 @@ type BaremetalLocationPricing struct {
 
 // BaremetalModelPrice represents pricing for a baremetal model.
 type BaremetalModelPrice struct {
-	ModelName      string  `json:"model_name"`
-	CPU            string  `json:"cpu"`
-	CPUSpecs       string  `json:"cpu_specs"`
-	RAMSize        int     `json:"ram_size"`
-	RAMType        string  `json:"ram_type"`
-	DiskSize       string  `json:"disk_size"`
-	DiskType       string  `json:"disk_type"`
-	Port           int     `json:"port"`
-	Price          float64 `json:"price"`
-	Setup          float64 `json:"setup"`
-	StockAvailable bool    `json:"stock_available"`
+	ModelName string  `json:"model_name"`
+	CPU       string  `json:"cpu"`
+	CPUSpecs  string  `json:"cpu_specs"`
+	RAMSize   int     `json:"ram_size"`
+	RAMType   string  `json:"ram_type"`
+	DiskSize  string  `json:"disk_size"`
+	DiskType  string  `json:"disk_type"`
+	Port      int     `json:"port"`
+	Price     float64 `json:"price"`
+	Setup     float64 `json:"setup"`
+	// Prices has one row per billing period the model is sold with (see BaremetalPrice).
+	Prices         []BaremetalPrice `json:"prices,omitempty"`
+	StockAvailable bool             `json:"stock_available"`
 }
 
 type pricingService struct {
