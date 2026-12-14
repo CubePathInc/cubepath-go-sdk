@@ -300,6 +300,10 @@ func (s *aiGatewayService) ChatCompletionStream(ctx context.Context, req *ChatCo
 func (s *aiGatewayService) doRequestRaw(ctx context.Context, method, path string, body interface{}) (*http.Response, error) {
 	c := s.client
 
+	if err := validateRequestPath(path); err != nil {
+		return nil, err
+	}
+
 	var lastErr error
 	for attempt := 0; attempt <= c.maxRetries; attempt++ {
 		if attempt > 0 {

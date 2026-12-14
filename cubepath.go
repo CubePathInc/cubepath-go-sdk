@@ -269,6 +269,10 @@ const maxRateLimitWait = 30 * time.Second
 
 // doRequest performs an HTTP request with retry logic.
 func (c *Client) doRequest(ctx context.Context, method, path string, body interface{}) (*http.Response, error) {
+	if err := validateRequestPath(path); err != nil {
+		return nil, err
+	}
+
 	var lastErr error
 	var nextWait time.Duration
 
@@ -401,6 +405,9 @@ func (c *Client) post(ctx context.Context, path string, body, result interface{}
 // postOnce performs a POST request exactly once: no retry on 429 or 5xx, so the caller sees the
 // API's own error (and its Retry-After). Used for actions that must not be repeated.
 func (c *Client) postOnce(ctx context.Context, path string, body, result interface{}) error {
+	if err := validateRequestPath(path); err != nil {
+		return err
+	}
 	if err := c.rateLimiter.Wait(ctx); err != nil {
 		return err
 	}
