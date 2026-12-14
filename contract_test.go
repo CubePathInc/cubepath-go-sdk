@@ -280,7 +280,6 @@ func TestContractCDNMetrics(t *testing.T) {
 		"cdn-metrics-origin-timeseries":  CDNMetricOriginTimeseries,
 		"cdn-metrics-top-ja4":            CDNMetricTopJa4,
 	} {
-		id, metric := id, metric
 		t.Run(id, func(t *testing.T) {
 			f := loadFixture(t, id)
 			params := &CDNMetricsParams{Minutes: f.qInt("minutes"), IntervalSeconds: f.qInt("interval_seconds"), Limit: f.qInt("limit")}

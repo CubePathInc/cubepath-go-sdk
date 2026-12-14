@@ -375,25 +375,15 @@ func decodeRow(raw json.RawMessage) (cdnRow, error) {
 	return row, nil
 }
 
-func numFloat(v interface{}) float64 {
-	switch n := v.(type) {
-	case json.Number:
-		f, _ := n.Float64()
-		return f
-	case float64:
-		return n
-	}
-	return 0
-}
-
 func numInt(v interface{}) int64 {
 	switch n := v.(type) {
 	case json.Number:
 		if i, err := n.Int64(); err == nil {
 			return i
 		}
-		f, _ := n.Float64()
-		return int64(f)
+		if f, err := n.Float64(); err == nil {
+			return int64(f)
+		}
 	case float64:
 		return int64(n)
 	}
