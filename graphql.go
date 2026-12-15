@@ -44,42 +44,65 @@ var graphQLStatus = map[string]int{
 // Metrics (VPS, baremetal, NAT gateways, CDN, DDoS, Kubernetes...) are only served through GraphQL. A
 // GraphQL error is returned as an *APIError whose StatusCode is the one of its extensions.code (NOT_FOUND
 // is 404, FORBIDDEN 403, RATE_LIMITED 429 with RetryAfter...), Code and Reason carry the code and the
-// extensions.reason of the first error. The call is never retried over REST.
+// extensions.reason of the first error. RATE_LIMITED comes in an HTTP 200 and is retried as an HTTP 429
+// is (rateLimitRetry): after its retryAfterMs, or the backoff without it, up to the max retries, unless
+// the wait is over maxRateLimitWait. The call is never retried over REST.
 func (c *Client) graphQL(ctx context.Context, query string, variables map[string]interface{}, result interface{}) error {
-	var envelope struct {
-		Data   json.RawMessage `json:"data"`
-		Errors []graphQLError  `json:"errors"`
-	}
-	if err := c.post(ctx, "/graphql", &graphQLRequest{Query: query, Variables: variables}, &envelope); err != nil {
-		return err
-	}
-	if len(envelope.Errors) > 0 {
-		first := envelope.Errors[0]
-		status := http.StatusBadRequest
-		if s, ok := graphQLStatus[first.Extensions.Code]; ok {
-			status = s
+	for attempt := 0; ; attempt++ {
+		var envelope struct {
+			Data   json.RawMessage `json:"data"`
+			Errors []graphQLError  `json:"errors"`
 		}
-		messages := make([]string, 0, len(envelope.Errors))
-		for _, e := range envelope.Errors {
-			messages = append(messages, e.Message)
+		if err := c.post(ctx, "/graphql", &graphQLRequest{Query: query, Variables: variables}, &envelope); err != nil {
+			return err
 		}
-		apiErr := &APIError{
-			StatusCode: status,
-			Message:    "GraphQL error",
-			Detail:     strings.Join(messages, "; "),
-			Code:       first.Extensions.Code,
-			Reason:     first.Extensions.Reason,
+		if len(envelope.Errors) > 0 {
+			apiErr := graphQLAPIError(envelope.Errors)
+			if apiErr.StatusCode != http.StatusTooManyRequests {
+				return apiErr
+			}
+			wait, retry := c.rateLimitRetry(attempt, apiErr.RetryAfter)
+			if !retry {
+				return apiErr
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(wait):
+			}
+			continue
 		}
-		if first.Extensions.RetryAfterMs > 0 {
-			apiErr.RetryAfter = time.Duration(first.Extensions.RetryAfterMs) * time.Millisecond
+		if result == nil || len(envelope.Data) == 0 {
+			return nil
 		}
-		return apiErr
-	}
-	if result == nil || len(envelope.Data) == 0 {
+		if err := json.Unmarshal(envelope.Data, result); err != nil {
+			return fmt.Errorf("failed to unmarshal GraphQL data: %w", err)
+		}
 		return nil
 	}
-	if err := json.Unmarshal(envelope.Data, result); err != nil {
-		return fmt.Errorf("failed to unmarshal GraphQL data: %w", err)
+}
+
+// graphQLAPIError is the *APIError of the errors of a GraphQL answer: the status, code, reason and
+// retryAfterMs of the first, the messages of all.
+func graphQLAPIError(errs []graphQLError) *APIError {
+	first := errs[0]
+	status := http.StatusBadRequest
+	if s, ok := graphQLStatus[first.Extensions.Code]; ok {
+		status = s
 	}
-	return nil
+	messages := make([]string, 0, len(errs))
+	for _, e := range errs {
+		messages = append(messages, e.Message)
+	}
+	apiErr := &APIError{
+		StatusCode: status,
+		Message:    "GraphQL error",
+		Detail:     strings.Join(messages, "; "),
+		Code:       first.Extensions.Code,
+		Reason:     first.Extensions.Reason,
+	}
+	if first.Extensions.RetryAfterMs > 0 {
+		apiErr.RetryAfter = time.Duration(first.Extensions.RetryAfterMs) * time.Millisecond
+	}
+	return apiErr
 }

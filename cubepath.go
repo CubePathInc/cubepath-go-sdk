@@ -317,12 +317,13 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body interf
 			// right away when that is too long or no retries are left.
 			apiErr := parseAPIError(resp)
 			resp.Body.Close()
-			wait := c.calculateBackoff(attempt + 1)
+			var retryAfter time.Duration
 			var ae *APIError
-			if errors.As(apiErr, &ae) && ae.RetryAfter > 0 {
-				wait = ae.RetryAfter
+			if errors.As(apiErr, &ae) {
+				retryAfter = ae.RetryAfter
 			}
-			if attempt == c.maxRetries || wait > maxRateLimitWait {
+			wait, retry := c.rateLimitRetry(attempt, retryAfter)
+			if !retry {
 				return nil, apiErr
 			}
 			nextWait = wait
@@ -340,6 +341,23 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body interf
 	}
 
 	return nil, fmt.Errorf("max retries exceeded: %w", lastErr)
+}
+
+// rateLimitRetry is the wait before the next try of a rate limited attempt (0 the first): the Retry-After
+// (or the retryAfterMs of a GraphQL RATE_LIMITED) when there is one, the backoff otherwise. retry is
+// false when the caller gets the error instead: no retries left, or a wait over maxRateLimitWait.
+func (c *Client) rateLimitRetry(attempt int, retryAfter time.Duration) (wait time.Duration, retry bool) {
+	if attempt >= c.maxRetries {
+		return 0, false
+	}
+	wait = retryAfter
+	if wait <= 0 {
+		wait = c.calculateBackoff(attempt + 1)
+	}
+	if wait > maxRateLimitWait {
+		return 0, false
+	}
+	return wait, true
 }
 
 // shouldRetry determines if a request should be retried.

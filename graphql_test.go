@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -78,6 +79,119 @@ func TestGraphQLErrorsMapToAPIErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A RATE_LIMITED error comes in an HTTP 200, and it is retried as an HTTP 429 is: after its retryAfterMs (the backoff
+// without it), up to the max retries, and returned at once when the wait is over 30 seconds.
+func TestGraphQLRateLimitedIsRetriedLikeA429(t *testing.T) {
+	limited := func(extra string) string {
+		return `{"data":null,"errors":[{"message":"Too many requests; try again shortly.","extensions":{"code":"RATE_LIMITED","reason":"budget"` + extra + `}}]}`
+	}
+	const answered = `{"data":{"cdnBlocked":[{"ts":1797242400,"requests":7}]}}`
+	client := func(t *testing.T, maxRetries int, answers ...string) (*fakeAPI, *Client) {
+		var mu sync.Mutex
+		n := 0
+		api, fake := newFakeAPI(t, func(string, map[string]interface{}) string {
+			mu.Lock()
+			defer mu.Unlock()
+			i := n
+			if i >= len(answers) {
+				i = len(answers) - 1
+			}
+			n++
+			return answers[i]
+		})
+		c, err := NewClient("tok", WithBaseURL(fake.baseURL), WithMaxRetries(maxRetries),
+			WithRetryWaitMin(time.Millisecond), WithRetryWaitMax(5*time.Millisecond))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return api, c
+	}
+	call := func(ctx context.Context, c *Client) (json.RawMessage, error) {
+		return c.CDN.GetMetrics(ctx, "z1", CDNMetricBlocked, nil)
+	}
+
+	t.Run("retryAfterMs is waited", func(t *testing.T) {
+		api, c := client(t, 3, limited(`,"retryAfterMs":300`), answered)
+		start := time.Now()
+		raw, err := call(context.Background(), c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), `"requests":7`) {
+			t.Errorf("answer %s", raw)
+		}
+		if n := len(api.graphqlRequests()); n != 2 {
+			t.Errorf("%d GraphQL requests, want 2", n)
+		}
+		if el := time.Since(start); el < 300*time.Millisecond {
+			t.Errorf("retried after %v, before the retryAfterMs of 300 ms", el)
+		}
+	})
+
+	t.Run("without retryAfterMs the backoff", func(t *testing.T) {
+		api, c := client(t, 3, limited(""), limited(""), answered)
+		if _, err := call(context.Background(), c); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(api.graphqlRequests()); n != 3 {
+			t.Errorf("%d GraphQL requests, want 3", n)
+		}
+	})
+
+	t.Run("no retries left", func(t *testing.T) {
+		api, c := client(t, 2, limited(`,"retryAfterMs":1`))
+		_, err := call(context.Background(), c)
+		var apiErr *APIError
+		if !errors.As(err, &apiErr) || !IsRateLimited(err) || apiErr.Code != "RATE_LIMITED" || apiErr.Reason != "budget" ||
+			apiErr.RetryAfter != time.Millisecond || strings.Contains(err.Error(), "max retries") {
+			t.Errorf("got %v", err)
+		}
+		if n := len(api.graphqlRequests()); n != 3 {
+			t.Errorf("%d GraphQL requests, want 3 (the first and 2 retries)", n)
+		}
+	})
+
+	t.Run("a wait over 30 s is not retried", func(t *testing.T) {
+		api, c := client(t, 3, limited(`,"retryAfterMs":60000`), answered)
+		_, err := call(context.Background(), c)
+		var apiErr *APIError
+		if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusTooManyRequests || apiErr.RetryAfter != time.Minute {
+			t.Errorf("got %v", err)
+		}
+		if n := len(api.graphqlRequests()); n != 1 {
+			t.Errorf("%d GraphQL requests, want 1", n)
+		}
+	})
+
+	t.Run("the context ends the wait", func(t *testing.T) {
+		api, c := client(t, 3, limited(`,"retryAfterMs":10000`), answered)
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		_, err := call(ctx, c)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("got %v, want context.DeadlineExceeded", err)
+		}
+		if el := time.Since(start); el > 5*time.Second {
+			t.Errorf("waited %v past the deadline", el)
+		}
+		if n := len(api.graphqlRequests()); n != 1 {
+			t.Errorf("%d GraphQL requests, want 1", n)
+		}
+	})
+
+	// Another error is not retried.
+	t.Run("not found", func(t *testing.T) {
+		api, c := client(t, 3, `{"data":null,"errors":[{"message":"nope","extensions":{"code":"NOT_FOUND"}}]}`, answered)
+		if _, err := call(context.Background(), c); !IsNotFound(err) {
+			t.Errorf("got %v", err)
+		}
+		if n := len(api.graphqlRequests()); n != 1 {
+			t.Errorf("%d GraphQL requests, want 1", n)
+		}
+	})
 }
 
 func TestCDNMetricsDefaultsAndArguments(t *testing.T) {
