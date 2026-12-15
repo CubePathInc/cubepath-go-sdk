@@ -290,19 +290,19 @@ func TestContractCDNMetrics(t *testing.T) {
 			got := graphqlCase(t, f, nil, ignoreVars, nil, func(c *Client) (interface{}, error) {
 				return c.CDN.GetMetrics(context.Background(), f.zone(), metric, params)
 			})
-			want := restWithout(t, f.rest, "domain", "from", "to", "previous", "delta")
+			want := restWithout(t, f.rest, "domain", "from", "to")
 			if id == "cdn-metrics-summary" {
 				// from and to are the window the server read.
 				want["from"], want["to"] = restFromTo(t, f.rest)
+				// The recorded call asks for compare=previous_period, which the SDK does not send: without it REST
+				// answers null in both.
+				want["previous"], want["delta"] = nil, nil
 			}
 			if id == "cdn-metrics-top-countries" {
 				for _, row := range want["data"].([]interface{}) {
 					r := row.(map[string]interface{})
 					r["country_name"] = r["country_code"]
 				}
-			}
-			if id == "cdn-metrics-origin-timeseries" {
-				delete(want, "period_minutes")
 			}
 			assertJSONEqual(t, id, got, want)
 		})

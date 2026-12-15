@@ -100,11 +100,11 @@ Regenerate nothing by hand: a fixture is edited in this directory and synced aga
 
 ### `cdn-metrics-bandwidth-region`
 
-group_by=region is the separate field cdnBandwidthByRegion.
+group_by=region is the separate field cdnBandwidthByRegion. The REST response has no period_minutes (its response model drops it).
 
 ### `cdn-metrics-bandwidth-time`
 
-group_by=time. Bytes per second, same unit.
+group_by=time. Bytes per second, same unit. The REST response has no period_minutes (its response model drops it).
 
 ### `cdn-metrics-cache`
 
@@ -116,7 +116,11 @@ The REST response has no zone_uuid, domain or period_minutes.
 
 ### `cdn-metrics-latency`
 
-ttfb.<kind>.p50_ms is <kind>.p50 (GraphQL percentiles are 0 when samples is 0; REST gives null).
+ttfb.<kind>.p50_ms is <kind>.p50 rounded to two decimals as Python round() does (GraphQL percentiles are 0 when samples is 0; REST gives null).
+
+### `cdn-metrics-latency-timeseries`
+
+p50_ms, p95_ms and p99_ms are p50, p95 and p99 rounded to two decimals as Python round() does, null when samples is 0.
 
 ### `cdn-metrics-origin`
 
@@ -132,15 +136,19 @@ answered is origin_requests - failed.
 
 ### `cdn-metrics-requests`
 
-REST timestamp is 'YYYY-MM-DD HH:MM:SS' UTC; GraphQL ts is Unix seconds.
+REST timestamp is 'YYYY-MM-DD HH:MM:SS' UTC; GraphQL ts is Unix seconds. The REST response has no period_minutes (its response model drops it).
 
 ### `cdn-metrics-status-codes`
 
 snake_case status_2xx becomes camelCase status2xx.
 
+### `cdn-metrics-status-series`
+
+The REST response has no period_minutes (its response model drops it).
+
 ### `cdn-metrics-summary`
 
-REST window from/to are RFC 3339 strings; GraphQL from/to are Unix seconds. compare=previous_period is compare: PREVIOUS_PERIOD. REST domain and period_minutes have no GraphQL field (the caller knows both).
+REST window from/to are RFC 3339 strings; GraphQL from/to are Unix seconds. compare=previous_period is compare: PREVIOUS_PERIOD. REST domain and period_minutes have no GraphQL field (the caller knows both). Without compare, REST previous and delta are null.
 
 ### `cdn-metrics-top-asn`
 

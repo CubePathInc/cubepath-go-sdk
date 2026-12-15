@@ -18,7 +18,7 @@
         "skills",
         "dashboard"
       ],
-      "note": "group_by=region is the separate field cdnBandwidthByRegion.",
+      "note": "group_by=region is the separate field cdnBandwidthByRegion. The REST response has no period_minutes (its response model drops it).",
       "graphql": {
         "fields": [
           "cdnBandwidthByRegion"
@@ -41,7 +41,7 @@
         "skills",
         "dashboard"
       ],
-      "note": "group_by=time. Bytes per second, same unit.",
+      "note": "group_by=time. Bytes per second, same unit. The REST response has no period_minutes (its response model drops it).",
       "graphql": {
         "fields": [
           "cdnBandwidth"
@@ -130,7 +130,7 @@
         "python-sdk",
         "dashboard"
       ],
-      "note": "ttfb.<kind>.p50_ms is <kind>.p50 (GraphQL percentiles are 0 when samples is 0; REST gives null).",
+      "note": "ttfb.<kind>.p50_ms is <kind>.p50 rounded to two decimals as Python round() does (GraphQL percentiles are 0 when samples is 0; REST gives null).",
       "graphql": {
         "fields": [
           "cdnLatency"
@@ -150,7 +150,7 @@
         "python-sdk",
         "dashboard"
       ],
-      "note": "",
+      "note": "p50_ms, p95_ms and p99_ms are p50, p95 and p99 rounded to two decimals as Python round() does, null when samples is 0.",
       "graphql": {
         "fields": [
           "cdnLatencySeries"
@@ -266,7 +266,7 @@
         "skills",
         "dashboard"
       ],
-      "note": "REST timestamp is 'YYYY-MM-DD HH:MM:SS' UTC; GraphQL ts is Unix seconds.",
+      "note": "REST timestamp is 'YYYY-MM-DD HH:MM:SS' UTC; GraphQL ts is Unix seconds. The REST response has no period_minutes (its response model drops it).",
       "graphql": {
         "fields": [
           "cdnRequests"
@@ -309,7 +309,7 @@
         "python-sdk",
         "dashboard"
       ],
-      "note": "",
+      "note": "The REST response has no period_minutes (its response model drops it).",
       "graphql": {
         "fields": [
           "cdnStatusSeries"
@@ -332,7 +332,7 @@
         "skills",
         "dashboard"
       ],
-      "note": "REST window from/to are RFC 3339 strings; GraphQL from/to are Unix seconds. compare=previous_period is compare: PREVIOUS_PERIOD. REST domain and period_minutes have no GraphQL field (the caller knows both).",
+      "note": "REST window from/to are RFC 3339 strings; GraphQL from/to are Unix seconds. compare=previous_period is compare: PREVIOUS_PERIOD. REST domain and period_minutes have no GraphQL field (the caller knows both). Without compare, REST previous and delta are null.",
       "graphql": {
         "fields": [
           "cdnSummary"

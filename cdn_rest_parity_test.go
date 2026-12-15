@@ -1,0 +1,130 @@
+package cubepath
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+)
+
+// The figures of these tests come from the live comparison of 2026-12-15 between GetMetrics and the REST routes
+// it replaces, on a test zone (its uuid is replaced here). The GraphQL answer is what the SDK read; the expected
+// output is the REST answer minus domain, from and to, which GraphQL does not carry (the summary has its window).
+
+const parityZone = "3f0c9b1e-5a6d-4c7e-9f21-0a1b2c3d4e5f"
+
+func parityMetrics(t *testing.T, gql, metric string, p *CDNMetricsParams) json.RawMessage {
+	t.Helper()
+	_, c := newFakeAPI(t, constGraphQL(gql))
+	raw, err := c.CDN.GetMetrics(context.Background(), parityZone, metric, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// REST rounds the time-to-first-byte percentiles to two decimals; GraphQL gives three.
+func TestCDNLatencyPercentilesAreRoundedLikeREST(t *testing.T) {
+	raw := parityMetrics(t, `{"data":{"cdnLatency":{`+
+		`"total":{"samples":76,"p50":26.512,"p95":129.804,"p99":167},`+
+		`"hit":{"samples":14,"p50":0.483,"p95":0.628,"p99":0.628},`+
+		`"miss":{"samples":62,"p50":46.585,"p95":129.804,"p99":167}}}}`, CDNMetricLatency, &CDNMetricsParams{Minutes: 1440})
+	assertJSONEqual(t, "latency", raw, `{"zone_uuid":"`+parityZone+`","period_minutes":1440,"ttfb":{`+
+		`"total":{"samples":76,"p50_ms":26.51,"p95_ms":129.8,"p99_ms":167.0},`+
+		`"hit":{"samples":14,"p50_ms":0.48,"p95_ms":0.63,"p99_ms":0.63},`+
+		`"miss":{"samples":62,"p50_ms":46.59,"p95_ms":129.8,"p99_ms":167.0}}}`)
+
+	// A tie on the decimal text is rounded as REST (Python round) does it: on the binary value, a true tie to even.
+	raw = parityMetrics(t, `{"data":{"cdnLatency":{`+
+		`"total":{"samples":3,"p50":2.675,"p95":1.115,"p99":0.125},`+
+		`"hit":{"samples":0,"p50":0,"p95":0,"p99":0},`+
+		`"miss":{"samples":3,"p50":0.375,"p95":1.005,"p99":0.005}}}}`, CDNMetricLatency, nil)
+	assertJSONEqual(t, "latency ties", raw, `{"zone_uuid":"`+parityZone+`","period_minutes":60,"ttfb":{`+
+		`"total":{"samples":3,"p50_ms":2.67,"p95_ms":1.11,"p99_ms":0.12},`+
+		`"hit":{"samples":0,"p50_ms":null,"p95_ms":null,"p99_ms":null},`+
+		`"miss":{"samples":3,"p50_ms":0.38,"p95_ms":1.0,"p99_ms":0.01}}}`)
+}
+
+// The points of latency-timeseries are rounded the same way, and a bucket with no sample has null percentiles.
+func TestCDNLatencyTimeseriesIsRoundedLikeREST(t *testing.T) {
+	raw := parityMetrics(t, `{"data":{"cdnLatencySeries":[`+
+		`{"ts":1797242400,"samples":76,"p50":26.512,"p95":129.804,"p99":167}]}}`,
+		CDNMetricLatencyTimeseries, &CDNMetricsParams{Minutes: 1440, IntervalSeconds: 3600})
+	assertJSONEqual(t, "latency-timeseries", raw, `{"zone_uuid":"`+parityZone+`","period_minutes":1440,"interval_seconds":3600,"data":[`+
+		`{"samples":76,"p50_ms":26.51,"p95_ms":129.8,"p99_ms":167.0,"timestamp":"2026-12-14 10:00:00"}]}`)
+
+	raw = parityMetrics(t, `{"data":{"cdnLatencySeries":[{"ts":1797246000,"samples":0,"p50":0,"p95":0,"p99":0}]}}`,
+		CDNMetricLatencyTimeseries, &CDNMetricsParams{Minutes: 1440, IntervalSeconds: 3600})
+	assertJSONEqual(t, "latency-timeseries without samples", raw, `{"zone_uuid":"`+parityZone+`","period_minutes":1440,"interval_seconds":3600,"data":[`+
+		`{"samples":0,"p50_ms":null,"p95_ms":null,"p99_ms":null,"timestamp":"2026-12-14 11:00:00"}]}`)
+}
+
+// requests, bandwidth and status-series answer no period_minutes: the response model of the REST route drops it.
+func TestCDNSeriesHaveNoPeriodMinutes(t *testing.T) {
+	params := &CDNMetricsParams{Minutes: 10080, IntervalSeconds: 3600}
+	for _, tc := range []struct {
+		metric, gql, want string
+	}{
+		{
+			CDNMetricRequests,
+			`{"data":{"cdnRequests":[{"ts":1796817600,"value":0.014444444444444444},{"ts":1796911200,"value":0.004722222222222222},{"ts":1796925600,"value":0.007222222222222222}]}}`,
+			`{"zone_uuid":"` + parityZone + `","interval_seconds":3600,"data":[` +
+				`{"timestamp":"2026-12-09 12:00:00","value":0.014444444444444444},` +
+				`{"timestamp":"2026-12-10 14:00:00","value":0.004722222222222222},` +
+				`{"timestamp":"2026-12-10 18:00:00","value":0.007222222222222222}]}`,
+		},
+		{
+			CDNMetricBandwidth,
+			`{"data":{"cdnBandwidth":[{"ts":1796817600,"value":83.57083333333334},{"ts":1796911200,"value":21.33138888888889},{"ts":1796925600,"value":22.118333333333332}]}}`,
+			`{"zone_uuid":"` + parityZone + `","interval_seconds":3600,"group_by":"time","data":[` +
+				`{"timestamp":"2026-12-09 12:00:00","value":83.57083333333334},` +
+				`{"timestamp":"2026-12-10 14:00:00","value":21.33138888888889},` +
+				`{"timestamp":"2026-12-10 18:00:00","value":22.118333333333332}]}`,
+		},
+		{
+			CDNMetricStatusSeries,
+			`{"data":{"cdnStatusSeries":[` +
+				`{"ts":1796817600,"status2xx":14,"status3xx":7,"status4xx":1,"status5xx":2,"blocked":28},` +
+				`{"ts":1796911200,"status2xx":10,"status3xx":2,"status4xx":0,"status5xx":0,"blocked":5},` +
+				`{"ts":1796925600,"status2xx":17,"status3xx":1,"status4xx":1,"status5xx":2,"blocked":5}]}}`,
+			`{"zone_uuid":"` + parityZone + `","interval_seconds":3600,"data":[` +
+				`{"timestamp":"2026-12-09 12:00:00","status_2xx":14,"status_3xx":7,"status_4xx":1,"status_5xx":2,"blocked":28},` +
+				`{"timestamp":"2026-12-10 14:00:00","status_2xx":10,"status_3xx":2,"status_4xx":0,"status_5xx":0,"blocked":5},` +
+				`{"timestamp":"2026-12-10 18:00:00","status_2xx":17,"status_3xx":1,"status_4xx":1,"status_5xx":2,"blocked":5}]}`,
+		},
+	} {
+		t.Run(tc.metric, func(t *testing.T) {
+			assertJSONEqual(t, tc.metric, parityMetrics(t, tc.gql, tc.metric, params), tc.want)
+		})
+	}
+}
+
+// The summary has previous and delta, null: the SDK does not ask for the period before, and REST answered null
+// without compare.
+func TestCDNSummaryHasNullPreviousAndDelta(t *testing.T) {
+	raw := parityMetrics(t, `{"data":{"cdnSummary":{"totalRequests":11901,"totalBandwidth":11635502,"cacheHitRate":27.96,`+
+		`"errorRate":36.99,"cacheHits":3277,"cacheMisses":8444,"cacheHitBytes":1802350,"cacheMissBytes":8414757,`+
+		`"cacheByteHitRate":17.64,"error4xxRate":0.28,"error5xxRate":36.7,"from":1796721548,"to":1797326318}}}`,
+		CDNMetricSummary, &CDNMetricsParams{Minutes: 10080})
+	assertJSONEqual(t, "summary", raw, `{"from":"2026-12-08T09:19:08Z","to":"2026-12-15T09:18:38Z",`+
+		`"zone_uuid":"`+parityZone+`","period_minutes":10080,"total_requests":11901,"total_bandwidth":11635502,`+
+		`"cache_hit_rate":27.96,"error_rate":36.99,"cache_hits":3277,"cache_misses":8444,"cache_hit_bytes":1802350,`+
+		`"cache_miss_bytes":8414757,"cache_byte_hit_rate":17.64,"error_4xx_rate":0.28,"error_5xx_rate":36.7,`+
+		`"previous":null,"delta":null}`)
+}
+
+// round is the round(f, places) of Python the REST routes use, not math.Round(f*10^places)/10^places.
+func TestRoundIsTheRoundOfREST(t *testing.T) {
+	for _, tc := range []struct {
+		f      float64
+		places int
+		want   float64
+	}{
+		{2.675, 2, 2.67}, {1.115, 2, 1.11}, {0.125, 2, 0.12}, {0.375, 2, 0.38}, {1.005, 2, 1.0}, {0.005, 2, 0.01},
+		{46.585, 2, 46.59}, {0.483, 2, 0.48}, {129.804, 2, 129.8}, {167, 2, 167}, {66.66666666666667, 1, 66.7},
+		{0.25, 1, 0.2}, {-2.675, 2, -2.67}, {0, 2, 0},
+	} {
+		if got := round(tc.f, tc.places); got != tc.want {
+			t.Errorf("round(%v, %d) = %v, want %v", tc.f, tc.places, got, tc.want)
+		}
+	}
+}
