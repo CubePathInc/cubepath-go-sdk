@@ -219,6 +219,62 @@ func TestSecurityFilterAndTimelineDefaults(t *testing.T) {
 	}
 }
 
+// The ranges of the REST routes: GraphQL takes a limit up to 200 and buckets from 10 seconds with no upper bound, REST
+// answered 400 outside limit 1 to 100 and bucket 60 to 86400 (with these messages). The SDK refuses the same values
+// without a request and sends the bounds themselves.
+func TestSecurityLimitAndBucketKeepTheRangesOfREST(t *testing.T) {
+	ctx := context.Background()
+	api, c := newFakeAPI(t, constGraphQL(`{"data":{"cdnSecurityTop":[],"cdnSecurityTimeline":[]}}`))
+	for _, tc := range []struct {
+		name, detail string
+		call         func() error
+	}{
+		{"limit 101", "limit must be between 1 and 100", func() error {
+			_, err := c.CDN.SecurityAnalytics(ctx, "z1", CDNSecurityByReason, &CDNSecurityAnalyticsParams{Limit: 101})
+			return err
+		}},
+		{"limit 200", "limit must be between 1 and 100", func() error {
+			_, err := c.CDN.SecurityAnalytics(ctx, "z1", CDNSecurityByRule, &CDNSecurityAnalyticsParams{Limit: 200})
+			return err
+		}},
+		{"bucket 10", "bucket must be between 60 and 86400 seconds", func() error {
+			_, err := c.CDN.SecurityTimeline(ctx, "z1", &CDNSecurityTimelineParams{BucketSeconds: 10})
+			return err
+		}},
+		{"bucket 59", "bucket must be between 60 and 86400 seconds", func() error {
+			_, err := c.CDN.SecurityTimeline(ctx, "z1", &CDNSecurityTimelineParams{BucketSeconds: 59})
+			return err
+		}},
+		{"bucket 86401", "bucket must be between 60 and 86400 seconds", func() error {
+			_, err := c.CDN.SecurityTimeline(ctx, "z1", &CDNSecurityTimelineParams{Minutes: 43200, BucketSeconds: 86401})
+			return err
+		}},
+	} {
+		err := tc.call()
+		var apiErr *APIError
+		if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusBadRequest || apiErr.Detail != tc.detail {
+			t.Errorf("%s: want a 400 %q, got %v", tc.name, tc.detail, err)
+		}
+	}
+	if len(api.requests) != 0 {
+		t.Fatalf("%d requests sent for values REST refused", len(api.requests))
+	}
+
+	if _, err := c.CDN.SecurityAnalytics(ctx, "z1", CDNSecurityByReason, &CDNSecurityAnalyticsParams{Limit: 100}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CDN.SecurityTimeline(ctx, "z1", &CDNSecurityTimelineParams{BucketSeconds: 60}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CDN.SecurityTimeline(ctx, "z1", &CDNSecurityTimelineParams{Minutes: 43200, BucketSeconds: 86400}); err != nil {
+		t.Fatal(err)
+	}
+	reqs := api.graphqlRequests()
+	if len(reqs) != 3 || reqs[0].Vars["limit"] != 100.0 || reqs[1].Vars["bucketSeconds"] != 60.0 || reqs[2].Vars["bucketSeconds"] != 86400.0 {
+		t.Errorf("the bounds of REST are sent as given: %+v", reqs)
+	}
+}
+
 // The label is the displayLabel of the server for every dimension: the SDK keeps no table of names, does not parse the
 // rule matchers and reads no rule list. The ranking by rule is the operation CdnSecurityAnalyticsByRule.
 func TestSecurityAnalyticsLabels(t *testing.T) {

@@ -260,7 +260,10 @@ type CDNSecurityUpdate struct {
 }
 
 // CDNSecurityAnalyticsParams are the optional parameters of SecurityAnalytics. Minutes is 1 to
-// 43200 (default 60), Action one of the CDNSecurityAction constants, Limit 1 to 100 (default 20).
+// 43200 (default 60), Action one of the CDNSecurityAction constants, Limit 1 to 100 (default 20;
+// a larger one is a 400 without a request, as REST answered). RuleUUID keeps the events of one
+// rule of the zone; the API does not check that the rule exists, so a uuid that is not a rule of
+// the zone gives no rows, where REST answered 404.
 type CDNSecurityAnalyticsParams struct {
 	Minutes  int
 	Action   string
@@ -270,7 +273,9 @@ type CDNSecurityAnalyticsParams struct {
 }
 
 // CDNSecurityTimelineParams are the optional parameters of SecurityTimeline. BucketSeconds is
-// the width of each point, 60 to 86400 (default 300).
+// the width of each point, 60 to 86400 (default 300; another value is a 400 without a request, as
+// REST answered). RuleUUID is the one of CDNSecurityAnalyticsParams: no points for a uuid that is
+// not a rule of the zone, where REST answered 404.
 type CDNSecurityTimelineParams struct {
 	Minutes       int
 	BucketSeconds int
@@ -319,7 +324,8 @@ type CDNJa4Row struct {
 	UserAgentSample string `json:"user_agent_sample"`
 }
 
-// CDNTopJa4Response is the most frequent JA4 fingerprints of a zone.
+// CDNTopJa4Response is the most frequent JA4 fingerprints of a zone. Domain is empty: GraphQL does
+// not return the domain of the zone.
 type CDNTopJa4Response struct {
 	ZoneUUID      string      `json:"zone_uuid"`
 	Domain        string      `json:"domain"`

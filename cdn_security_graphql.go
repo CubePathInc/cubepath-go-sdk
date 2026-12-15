@@ -12,6 +12,11 @@ const (
 	cdnSecurityDefaultMinutes = 60
 	cdnSecurityDefaultLimit   = 20
 	cdnSecurityDefaultBucket  = 300
+	// The ranges of the REST routes, which GraphQL takes wider (limit up to 200, bucketSeconds from 10 and with
+	// no upper bound): the SDK refuses what REST refused, with its 400.
+	cdnSecurityMaxLimit  = 100
+	cdnSecurityMinBucket = 60
+	cdnSecurityMaxBucket = 86400
 	// cdnSecurityMaxBuckets is how many points of a timeline the API takes.
 	cdnSecurityMaxBuckets = 1500
 	// cdnSecurityRetentionDays is how long the security log keeps events.
@@ -46,8 +51,10 @@ func cdnSecurityFilter(action, reason, ruleUUID string) map[string]interface{} {
 
 // cdnSecurityTopQuery reads the ranking. displayLabel is the label REST gave: the name of the rule by RULE (a rule of
 // the zone or a protection of the platform, the key when it has none), the readable name of a few reasons by REASON,
-// label otherwise. The server resolves it, so the SDK reads no rule list. The ranking by rule is its own operation:
-// it is the one that makes the server read the rules of the zone.
+// label otherwise. The server resolves it, so the SDK reads no rule list: by RULE, when there are rows, selecting
+// displayLabel is what makes the server read the rules of the zone. The operation name changes nothing on the
+// server: the ranking by rule is named CdnSecurityAnalyticsByRule only to match the operation recorded in the
+// restshape fixture cdn-security-analytics-rule, which TestContractSecurityAnalytics holds the query to.
 func cdnSecurityTopQuery(by string) string {
 	op := "CdnSecurityAnalytics"
 	if strings.EqualFold(by, CDNSecurityByRule) {
@@ -78,6 +85,9 @@ func (s *cdnService) SecurityAnalytics(ctx context.Context, zoneUUID string, by 
 			limit = params.Limit
 		}
 		action, reason, ruleUUID = params.Action, params.Reason, params.RuleUUID
+	}
+	if limit > cdnSecurityMaxLimit {
+		return nil, badParam("limit must be between 1 and %d", cdnSecurityMaxLimit)
 	}
 	vars := map[string]interface{}{"zoneUuid": zoneUUID, "minutes": minutes, "by": strings.ToUpper(by), "limit": limit}
 	query := withSecurityFilter(cdnSecurityTopQuery(by), cdnSecurityFilter(action, reason, ruleUUID), vars)
@@ -123,6 +133,9 @@ func (s *cdnService) SecurityTimeline(ctx context.Context, zoneUUID string, para
 		}
 		bucket = params.BucketSeconds
 		action, reason, ruleUUID = params.Action, params.Reason, params.RuleUUID
+	}
+	if bucket > 0 && (bucket < cdnSecurityMinBucket || bucket > cdnSecurityMaxBucket) {
+		return nil, badParam("bucket must be between %d and %d seconds", cdnSecurityMinBucket, cdnSecurityMaxBucket)
 	}
 	if bucket <= 0 {
 		// 300 seconds, or the smallest width that keeps the window within the points the API takes.
