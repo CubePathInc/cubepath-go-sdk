@@ -35,6 +35,14 @@ jobs:
       - name: Test
         run: go test -v -race ./...
 
+      # Every GraphQL document of the SDK, sent with no credential: the API must accept the document and its
+      # variables (it then refuses the anonymous caller). A version that asks for something the API does not serve
+      # yet fails here instead of failing every call of that method (apicheck_test.go).
+      - name: Check the API accepts the GraphQL queries of the SDK
+        env:
+          CUBEPATH_API_CHECK_URL: https://api.cubepath.com
+        run: go test -v -tags apicheck -run TestAPIAcceptsTheSDKQueries -count=1 .
+
   release:
     name: Create Release
     needs: validate
