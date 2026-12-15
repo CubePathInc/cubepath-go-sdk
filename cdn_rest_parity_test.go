@@ -112,6 +112,42 @@ func TestCDNSummaryHasNullPreviousAndDelta(t *testing.T) {
 		`"previous":null,"delta":null}`)
 }
 
+// cache counts HIT and MISS only, as REST did: a request with another cache status (empty for a blocked or challenged
+// request, CLUSTER, ALWAYS-ONLINE) is neither, and a bucket that has only those is not a point of the answer.
+func TestCDNCacheHasNoPointForABucketWithoutHitOrMiss(t *testing.T) {
+	params := &CDNMetricsParams{Minutes: 10080, IntervalSeconds: 3600}
+
+	// The second zone of the smoke: cdnCache had one row, of three requests with no cache status, and REST had no point.
+	raw := parityMetrics(t, `{"data":{"cdnCache":[{"ts":1796911200,"cacheStatus":"","requests":3,"bytes":33732}]}}`,
+		CDNMetricCache, params)
+	assertJSONEqual(t, "cache without HIT or MISS", raw,
+		`{"hits":0,"misses":0,"hit_rate":0.0,"hit_bytes":0,"miss_bytes":0,"byte_hit_rate":0.0,"data":[]}`)
+
+	// The first zone with status_range 4xx: REST had these six points and the SDK four more, all zero, for the buckets
+	// of 2026-12-10 14:00, 2026-12-11 11:00, 2026-12-11 22:00 and 2026-12-14 10:00. The MISS rows are the REST points;
+	// the rows of the other statuses are rebuilt (the smoke kept the REST and SDK answers of this case, not cdnCache's).
+	raw = parityMetrics(t, `{"data":{"cdnCache":[`+
+		`{"ts":1796817600,"cacheStatus":"MISS","requests":1,"bytes":535},`+
+		`{"ts":1796911200,"cacheStatus":"","requests":2,"bytes":1070},`+
+		`{"ts":1796925600,"cacheStatus":"MISS","requests":1,"bytes":535},`+
+		`{"ts":1796929200,"cacheStatus":"MISS","requests":13,"bytes":6955},`+
+		`{"ts":1796929200,"cacheStatus":"","requests":4,"bytes":2140},`+
+		`{"ts":1796936400,"cacheStatus":"MISS","requests":12,"bytes":6428},`+
+		`{"ts":1796943600,"cacheStatus":"MISS","requests":1,"bytes":535},`+
+		`{"ts":1796983200,"cacheStatus":"MISS","requests":5,"bytes":2675},`+
+		`{"ts":1796986800,"cacheStatus":"CLUSTER","requests":1,"bytes":535},`+
+		`{"ts":1797026400,"cacheStatus":"ALWAYS-ONLINE","requests":1,"bytes":535},`+
+		`{"ts":1797242400,"cacheStatus":"","requests":1,"bytes":535}]}}`,
+		CDNMetricCache, &CDNMetricsParams{Minutes: 10080, IntervalSeconds: 3600, StatusRange: "4xx"})
+	assertJSONEqual(t, "cache 4xx", raw, `{"hits":0,"misses":33,"hit_rate":0.0,"hit_bytes":0,"miss_bytes":17663,"byte_hit_rate":0.0,"data":[`+
+		`{"timestamp":"2026-12-09 12:00:00","hits":0,"misses":1,"hit_bytes":0,"miss_bytes":535},`+
+		`{"timestamp":"2026-12-10 18:00:00","hits":0,"misses":1,"hit_bytes":0,"miss_bytes":535},`+
+		`{"timestamp":"2026-12-10 19:00:00","hits":0,"misses":13,"hit_bytes":0,"miss_bytes":6955},`+
+		`{"timestamp":"2026-12-10 21:00:00","hits":0,"misses":12,"hit_bytes":0,"miss_bytes":6428},`+
+		`{"timestamp":"2026-12-10 23:00:00","hits":0,"misses":1,"hit_bytes":0,"miss_bytes":535},`+
+		`{"timestamp":"2026-12-11 10:00:00","hits":0,"misses":5,"hit_bytes":0,"miss_bytes":2675}]}`)
+}
+
 // round is the round(f, places) of Python the REST routes use, not math.Round(f*10^places)/10^places.
 func TestRoundIsTheRoundOfREST(t *testing.T) {
 	for _, tc := range []struct {

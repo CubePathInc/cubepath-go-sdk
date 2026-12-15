@@ -550,7 +550,9 @@ func convertCDNSummary(call cdnCall, raw json.RawMessage) (map[string]interface{
 	return out, nil
 }
 
-// convertCDNCache folds the (bucket, cache status) rows into one point per bucket with the totals.
+// convertCDNCache folds the (bucket, cache status) rows into one point per bucket with the totals. As the REST route,
+// only HIT and MISS count: another status (empty for a blocked or challenged request, CLUSTER, ALWAYS-ONLINE...) is
+// neither, and a bucket that has only those is not a point of the answer.
 func convertCDNCache(_ cdnCall, raw json.RawMessage) (map[string]interface{}, error) {
 	rows, err := decodeRows(raw)
 	if err != nil {
@@ -561,6 +563,10 @@ func convertCDNCache(_ cdnCall, raw json.RawMessage) (map[string]interface{}, er
 	var order []int64
 	var hits, misses, hitBytes, missBytes int64
 	for _, r := range rows {
+		status := r["cacheStatus"]
+		if status != "HIT" && status != "MISS" {
+			continue
+		}
 		ts := numInt(r["ts"])
 		p := byTS[ts]
 		if p == nil {
@@ -569,7 +575,7 @@ func convertCDNCache(_ cdnCall, raw json.RawMessage) (map[string]interface{}, er
 			order = append(order, ts)
 		}
 		req, by := numInt(r["requests"]), numInt(r["bytes"])
-		switch r["cacheStatus"] {
+		switch status {
 		case "HIT":
 			p.hits += req
 			p.hitBytes += by
