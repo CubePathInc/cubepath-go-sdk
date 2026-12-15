@@ -81,7 +81,7 @@ client, err := cubepath.NewClient("your-api-token",
 | Retry wait (max) | 30 seconds |
 | Rate limit | 10 requests/second |
 
-Retries use exponential backoff with jitter and are triggered on 429 (rate limited) and 5xx (server error) responses. A 429 waits its `Retry-After` instead of the backoff, and is returned without a retry when that wait is over 30 seconds (a daily limit, say). A GraphQL `RATE_LIMITED` error, which comes in an HTTP 200, is retried the same way, waiting its `retryAfterMs`.
+Retries use exponential backoff with jitter and are triggered on 429 (rate limited) and 5xx (server error) responses. A 429 waits its `Retry-After` instead of the backoff, and is returned without a retry when that wait is over 30 seconds (a daily limit, say). A GraphQL error comes in an HTTP 200 and is retried as the status of its code (see [Error Handling](#error-handling)): `RATE_LIMITED` as a 429, waiting its `retryAfterMs`, and `INTERNAL_ERROR` and `METRICS_UNAVAILABLE` as a 5xx, after the backoff. Any other GraphQL error is returned on the first answer.
 
 Every request, REST or GraphQL, carries `X-CubePath-Client: cubepath-go-sdk/<version>` next to the `User-Agent`, so CubePath can tell which clients call which routes. `WithUserAgent` does not change that header.
 
@@ -1190,7 +1190,7 @@ if errors.As(err, &apiErr) {
 }
 ```
 
-A GraphQL error is an `*APIError` too: its `StatusCode` follows `extensions.code` (`NOT_FOUND` 404, `FORBIDDEN` 403, `UNAUTHENTICATED` 401, `BAD_USER_INPUT` and `QUERY_TOO_COMPLEX` 400, `RATE_LIMITED` 429 with `RetryAfter` (once the retries above are spent, or at once when the wait is over 30 seconds), `METRICS_UNAVAILABLE` 503, `INTERNAL_ERROR` 500), so the helpers above work, and `Code` and `Reason` hold the code and the `extensions.reason` (for example `BAD_USER_INPUT` and `range`).
+A GraphQL error is an `*APIError` too: its `StatusCode` follows `extensions.code` (`NOT_FOUND` 404, `FORBIDDEN` 403, `UNAUTHENTICATED` 401, `BAD_USER_INPUT` and `QUERY_TOO_COMPLEX` 400, `RATE_LIMITED` 429 with `RetryAfter` (once the retries above are spent, or at once when the wait is over 30 seconds), `METRICS_UNAVAILABLE` 503 and `INTERNAL_ERROR` 500 (once the retries above are spent)), so the helpers above work, and `Code` and `Reason` hold the code and the `extensions.reason` (for example `BAD_USER_INPUT` and `range`).
 
 ## Related Projects
 

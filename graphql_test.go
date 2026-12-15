@@ -89,24 +89,7 @@ func TestGraphQLRateLimitedIsRetriedLikeA429(t *testing.T) {
 	}
 	const answered = `{"data":{"cdnBlocked":[{"ts":1797242400,"requests":7}]}}`
 	client := func(t *testing.T, maxRetries int, answers ...string) (*fakeAPI, *Client) {
-		var mu sync.Mutex
-		n := 0
-		api, fake := newFakeAPI(t, func(string, map[string]interface{}) string {
-			mu.Lock()
-			defer mu.Unlock()
-			i := n
-			if i >= len(answers) {
-				i = len(answers) - 1
-			}
-			n++
-			return answers[i]
-		})
-		c, err := NewClient("tok", WithBaseURL(fake.baseURL), WithMaxRetries(maxRetries),
-			WithRetryWaitMin(time.Millisecond), WithRetryWaitMax(5*time.Millisecond))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return api, c
+		return newSequenceFakeAPI(t, time.Millisecond, maxRetries, answers...)
 	}
 	call := func(ctx context.Context, c *Client) (json.RawMessage, error) {
 		return c.CDN.GetMetrics(ctx, "z1", CDNMetricBlocked, nil)
@@ -192,6 +175,124 @@ func TestGraphQLRateLimitedIsRetriedLikeA429(t *testing.T) {
 			t.Errorf("%d GraphQL requests, want 1", n)
 		}
 	})
+}
+
+// newSequenceFakeAPI is a fake API whose GraphQL answers are answers in order (the last one again once they run out),
+// with a client that retries maxRetries times and waits from waitMin to 5 times it between tries.
+func newSequenceFakeAPI(t *testing.T, waitMin time.Duration, maxRetries int, answers ...string) (*fakeAPI, *Client) {
+	t.Helper()
+	var mu sync.Mutex
+	n := 0
+	api, fake := newFakeAPI(t, func(string, map[string]interface{}) string {
+		mu.Lock()
+		defer mu.Unlock()
+		i := n
+		if i >= len(answers) {
+			i = len(answers) - 1
+		}
+		n++
+		return answers[i]
+	})
+	c, err := NewClient("tok", WithBaseURL(fake.baseURL), WithMaxRetries(maxRetries),
+		WithRetryWaitMin(waitMin), WithRetryWaitMax(5*waitMin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return api, c
+}
+
+// INTERNAL_ERROR (500) and METRICS_UNAVAILABLE (503) come in an HTTP 200, and they are retried as doRequest retries an
+// HTTP 500 or 503: after the backoff, up to the max retries, and then returned as the *APIError. The REST routes these
+// reads replace answered the same failure with a 5xx (a failed read of the CDN analytics was a 500), and the SDK retried
+// it. No other GraphQL error is retried.
+func TestGraphQLServerErrorsAreRetriedLikeA5xx(t *testing.T) {
+	failed := func(code string) string {
+		return `{"data":null,"errors":[{"message":"CDN analytics are unavailable","extensions":{"code":"` + code + `","reason":"door"}}]}`
+	}
+	const answered = `{"data":{"cdnBlocked":[{"ts":1797242400,"requests":7}]}}`
+	call := func(ctx context.Context, c *Client) (json.RawMessage, error) {
+		return c.CDN.GetMetrics(ctx, "z1", CDNMetricBlocked, nil)
+	}
+
+	for _, tc := range []struct {
+		code   string
+		status int
+	}{
+		{"INTERNAL_ERROR", http.StatusInternalServerError},
+		{"METRICS_UNAVAILABLE", http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.code+"/answered on a retry", func(t *testing.T) {
+			api, c := newSequenceFakeAPI(t, time.Millisecond, 3, failed(tc.code), failed(tc.code), answered)
+			raw, err := call(context.Background(), c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(raw), `"requests":7`) {
+				t.Errorf("answer %s", raw)
+			}
+			if n := len(api.graphqlRequests()); n != 3 {
+				t.Errorf("%d GraphQL requests, want 3", n)
+			}
+		})
+
+		t.Run(tc.code+"/no retries left", func(t *testing.T) {
+			api, c := newSequenceFakeAPI(t, time.Millisecond, 2, failed(tc.code))
+			_, err := call(context.Background(), c)
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) || apiErr.StatusCode != tc.status || !apiErr.IsServerError() || apiErr.Code != tc.code ||
+				apiErr.Reason != "door" || apiErr.RetryAfter != 0 || strings.Contains(err.Error(), "max retries") {
+				t.Errorf("got %v", err)
+			}
+			if n := len(api.graphqlRequests()); n != 3 {
+				t.Errorf("%d GraphQL requests, want 3 (the first and 2 retries)", n)
+			}
+			for _, r := range api.requests {
+				if r.Path != "/graphql" {
+					t.Errorf("no REST fallback: %s %s", r.Method, r.Path)
+				}
+			}
+		})
+
+		t.Run(tc.code+"/without retries", func(t *testing.T) {
+			api, c := newSequenceFakeAPI(t, time.Millisecond, 0, failed(tc.code), answered)
+			if _, err := call(context.Background(), c); !errors.As(err, new(*APIError)) {
+				t.Errorf("got %v", err)
+			}
+			if n := len(api.graphqlRequests()); n != 1 {
+				t.Errorf("%d GraphQL requests, want 1", n)
+			}
+		})
+
+		t.Run(tc.code+"/the context ends the backoff", func(t *testing.T) {
+			api, c := newSequenceFakeAPI(t, 10*time.Second, 3, failed(tc.code), answered)
+			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			defer cancel()
+			start := time.Now()
+			_, err := call(ctx, c)
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("got %v, want context.DeadlineExceeded", err)
+			}
+			if el := time.Since(start); el > 5*time.Second {
+				t.Errorf("waited %v past the deadline", el)
+			}
+			if n := len(api.graphqlRequests()); n != 1 {
+				t.Errorf("%d GraphQL requests, want 1", n)
+			}
+		})
+	}
+
+	// The errors of the request itself, as a 4xx of REST, are returned on the first answer.
+	for _, code := range []string{"BAD_USER_INPUT", "QUERY_TOO_COMPLEX", "UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "SOMETHING_NEW", ""} {
+		t.Run("not retried/"+code, func(t *testing.T) {
+			api, c := newSequenceFakeAPI(t, time.Millisecond, 3, failed(code), answered)
+			if _, err := call(context.Background(), c); !errors.As(err, new(*APIError)) {
+				t.Errorf("got %v", err)
+			}
+			if n := len(api.graphqlRequests()); n != 1 {
+				t.Errorf("%d GraphQL requests, want 1", n)
+			}
+		})
+	}
 }
 
 func TestCDNMetricsDefaultsAndArguments(t *testing.T) {

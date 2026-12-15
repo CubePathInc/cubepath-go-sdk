@@ -44,9 +44,10 @@ var graphQLStatus = map[string]int{
 // Metrics (VPS, baremetal, NAT gateways, CDN, DDoS, Kubernetes...) are only served through GraphQL. A
 // GraphQL error is returned as an *APIError whose StatusCode is the one of its extensions.code (NOT_FOUND
 // is 404, FORBIDDEN 403, RATE_LIMITED 429 with RetryAfter...), Code and Reason carry the code and the
-// extensions.reason of the first error. RATE_LIMITED comes in an HTTP 200 and is retried as an HTTP 429
-// is (rateLimitRetry): after its retryAfterMs, or the backoff without it, up to the max retries, unless
-// the wait is over maxRateLimitWait. The call is never retried over REST.
+// extensions.reason of the first error. A GraphQL error comes in an HTTP 200, and it is retried as doRequest
+// retries the HTTP status it maps to (graphQLRetry): RATE_LIMITED as a 429, INTERNAL_ERROR and
+// METRICS_UNAVAILABLE as a 5xx; any other error is returned on the first answer. The call is never retried
+// over REST.
 func (c *Client) graphQL(ctx context.Context, query string, variables map[string]interface{}, result interface{}) error {
 	for attempt := 0; ; attempt++ {
 		var envelope struct {
@@ -58,10 +59,7 @@ func (c *Client) graphQL(ctx context.Context, query string, variables map[string
 		}
 		if len(envelope.Errors) > 0 {
 			apiErr := graphQLAPIError(envelope.Errors)
-			if apiErr.StatusCode != http.StatusTooManyRequests {
-				return apiErr
-			}
-			wait, retry := c.rateLimitRetry(attempt, apiErr.RetryAfter)
+			wait, retry := c.graphQLRetry(attempt, apiErr)
 			if !retry {
 				return apiErr
 			}
@@ -80,6 +78,23 @@ func (c *Client) graphQL(ctx context.Context, query string, variables map[string
 		}
 		return nil
 	}
+}
+
+// graphQLRetry is the wait before the next try of a GraphQL answer that failed with apiErr on attempt (0 the
+// first), the one doRequest has for the same HTTP status. RATE_LIMITED (429) waits its retryAfterMs, or the
+// backoff without it, unless that is over maxRateLimitWait (rateLimitRetry). INTERNAL_ERROR (500) and
+// METRICS_UNAVAILABLE (503) wait the backoff: the REST routes the SDK read before answered the same failure
+// with a 5xx, and doRequest retried it. Every GraphQL request of the SDK is a query, so a retry changes
+// nothing. retry is false when the caller gets apiErr instead: no retries left, or an error of the request
+// itself (the 4xx of REST).
+func (c *Client) graphQLRetry(attempt int, apiErr *APIError) (wait time.Duration, retry bool) {
+	switch {
+	case apiErr.StatusCode == http.StatusTooManyRequests:
+		return c.rateLimitRetry(attempt, apiErr.RetryAfter)
+	case apiErr.IsServerError() && attempt < c.maxRetries:
+		return c.calculateBackoff(attempt + 1), true
+	}
+	return 0, false
 }
 
 // graphQLAPIError is the *APIError of the errors of a GraphQL answer: the status, code, reason and
