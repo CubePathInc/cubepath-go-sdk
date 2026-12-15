@@ -3,6 +3,11 @@ package cubepath
 import (
 	"context"
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -232,5 +237,51 @@ func TestCDNSecurityAnalyticsLabelsAreTheLabelsOfREST(t *testing.T) {
 		if len(api.requests) != 1 || api.requests[0].Path != "/graphql" {
 			t.Errorf("%s: want one GraphQL request, got %+v", tc.by, api.requests)
 		}
+	}
+}
+
+// SecurityAnalytics has no Domain, where REST gave the domain of the zone: GraphQL does not return it. The README and
+// the comment of CDNSecurityTopResponse say so, as they do for GetMetrics and TopJa4.
+func TestSecurityAnalyticsWithoutDomainIsDocumented(t *testing.T) {
+	_, c := newFakeAPI(t, constGraphQL(`{"data":{"cdnSecurityTop":[{"key":"26141","label":"CubePath","displayLabel":"CubePath",`+
+		`"events":1,"blocked":1,"challenged":0,"monitored":0,"rateLimited":0}]}}`))
+	got, err := c.CDN.SecurityAnalytics(context.Background(), parityZone, CDNSecurityByASN, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Domain != "" {
+		t.Fatalf("Domain %q: GraphQL does not give it, so the docs below are wrong", got.Domain)
+	}
+
+	b, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	documented := false
+	for _, sentence := range strings.Split(string(b), ". ") {
+		if strings.Contains(sentence, "no `Domain`") && strings.Contains(sentence, "`CDN.TopJa4`") &&
+			strings.Contains(sentence, "`CDN.SecurityAnalytics`") {
+			documented = true
+		}
+	}
+	if !documented {
+		t.Error("README.md does not say that CDN.SecurityAnalytics, like CDN.TopJa4, has no Domain")
+	}
+
+	f, err := parser.ParseFile(token.NewFileSet(), "cdn.go", nil, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc string
+	ast.Inspect(f, func(n ast.Node) bool {
+		if g, ok := n.(*ast.GenDecl); ok && len(g.Specs) == 1 {
+			if s, ok := g.Specs[0].(*ast.TypeSpec); ok && s.Name.Name == "CDNSecurityTopResponse" {
+				doc = g.Doc.Text()
+			}
+		}
+		return true
+	})
+	if !strings.Contains(doc, "Domain is empty") {
+		t.Errorf("the comment of CDNSecurityTopResponse does not say that Domain is empty: %q", doc)
 	}
 }

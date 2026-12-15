@@ -297,7 +297,8 @@ type CDNSecurityTopRow struct {
 	RateLimited int64  `json:"rate_limited"`
 }
 
-// CDNSecurityTopResponse is the security events of a zone ranked by one dimension.
+// CDNSecurityTopResponse is the security events of a zone ranked by one dimension. Domain is empty:
+// GraphQL does not return the domain of the zone, which the REST route gave.
 type CDNSecurityTopResponse struct {
 	ZoneUUID           string              `json:"zone_uuid"`
 	Domain             string              `json:"domain"`
