@@ -219,26 +219,44 @@ func TestSecurityFilterAndTimelineDefaults(t *testing.T) {
 	}
 }
 
+// The label is the displayLabel of the server for every dimension: the SDK keeps no table of names, does not parse the
+// rule matchers and reads no rule list. The ranking by rule is the operation CdnSecurityAnalyticsByRule.
 func TestSecurityAnalyticsLabels(t *testing.T) {
-	rows := `{"data":{"cdnSecurityTop":[{"key":"r1a2b3c4d_blk","label":"r1a2b3c4d_blk","events":4,"blocked":4,"challenged":0,"monitored":0,"rateLimited":0},{"key":"system","label":"system","events":1,"blocked":1,"challenged":0,"monitored":0,"rateLimited":0}]}}`
+	rows := `{"data":{"cdnSecurityTop":[` +
+		`{"key":"r1a2b3c4d_blk","displayLabel":"Block bad bots","events":4,"blocked":4,"challenged":0,"monitored":0,"rateLimited":0},` +
+		`{"key":"attack_live","displayLabel":"Under attack","events":2,"blocked":0,"challenged":2,"monitored":0,"rateLimited":0},` +
+		`{"key":"r0b0c0d0e_blk","displayLabel":"r0b0c0d0e_blk","events":1,"blocked":1,"challenged":0,"monitored":0,"rateLimited":0}]}}`
 	api, c := newFakeAPI(t, constGraphQL(rows))
-	api.other["GET /cdn/zones/z1/rules"] = `[{"uuid":"1a2b3c4d-1111-4222-8333-444455556666","name":"Block bad bots"}]`
-	api.other["GET /cdn/zones/z1/waf-rules"] = `[]`
 	r, err := c.CDN.SecurityAnalytics(context.Background(), "z1", CDNSecurityByRule, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Data[0].Label != "Block bad bots" || r.Data[1].Label != "system" {
+	if r.Data[0].Label != "Block bad bots" || r.Data[1].Label != "Under attack" || r.Data[2].Label != "r0b0c0d0e_blk" {
 		t.Errorf("labels %+v", r.Data)
 	}
-	if v := api.graphqlRequests()[0].Vars; v["by"] != "RULE" || v["limit"] != 20.0 || v["minutes"] != 60.0 {
+	if len(api.requests) != 1 {
+		t.Errorf("want only the GraphQL request, got %+v", api.requests)
+	}
+	q := api.graphqlRequests()[0]
+	if v := q.Vars; v["by"] != "RULE" || v["limit"] != 20.0 || v["minutes"] != 60.0 {
 		t.Errorf("variables %v", v)
 	}
+	if !strings.HasPrefix(q.Query, "query CdnSecurityAnalyticsByRule(") || !strings.Contains(q.Query, "{ key displayLabel events ") {
+		t.Errorf("query %s", q.Query)
+	}
 
-	api, c = newFakeAPI(t, constGraphQL(`{"data":{"cdnSecurityTop":[{"key":"bot_js_score","label":"bot_js_score","events":1,"blocked":0,"challenged":1,"monitored":0,"rateLimited":0}]}}`))
+	api, c = newFakeAPI(t, constGraphQL(`{"data":{"cdnSecurityTop":[{"key":"bot_js_score","displayLabel":"Browser signals scored low","events":1,"blocked":0,"challenged":1,"monitored":0,"rateLimited":0}]}}`))
 	r, err = c.CDN.SecurityAnalytics(context.Background(), "z1", CDNSecurityByReason, nil)
 	if err != nil || r.Data[0].Label != "Browser signals scored low" || len(api.requests) != 1 {
 		t.Errorf("reason label: %v %+v", err, r)
+	}
+	if q := api.graphqlRequests()[0].Query; !strings.HasPrefix(q, "query CdnSecurityAnalytics(") {
+		t.Errorf("query %s", q)
+	}
+
+	_, c = newFakeAPI(t, constGraphQL(`{"data":{"cdnSecurityTop":[{"key":"26141","displayLabel":"CubePath","events":1,"blocked":1,"challenged":0,"monitored":0,"rateLimited":0}]}}`))
+	if r, err = c.CDN.SecurityAnalytics(context.Background(), "z1", CDNSecurityByASN, nil); err != nil || r.Data[0].Key != "26141" || r.Data[0].Label != "CubePath" {
+		t.Errorf("asn label: %v %+v", err, r)
 	}
 }
 

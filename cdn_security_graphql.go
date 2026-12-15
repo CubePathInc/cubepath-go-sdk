@@ -2,7 +2,6 @@ package cubepath
 
 import (
 	"context"
-	"regexp"
 	"strings"
 	"time"
 )
@@ -19,16 +18,8 @@ const (
 	cdnSecurityRetentionDays = 30
 )
 
-// cdnSecurityReasonLabels are the readable labels of the block reasons of the edge that have one.
-var cdnSecurityReasonLabels = map[string]string{
-	"rep_firehol":      "Listed by FireHOL level1",
-	"bot_js_score":     "Browser signals scored low",
-	"bot_ja4_mismatch": "Browser fingerprint does not match its User-Agent",
-	"bot_no_score":     "No browser signals after several pages",
-}
-
 // cdnRuleMatcherNames are the four names the edge can give a rule: the short and the long base, each with and
-// without "_blk".
+// without "_blk". They filter the log by one rule (the rule_uuid of REST).
 func cdnRuleMatcherNames(ruleUUID string) []string {
 	clean := strings.ToLower(strings.ReplaceAll(ruleUUID, "-", ""))
 	short := clean
@@ -53,7 +44,17 @@ func cdnSecurityFilter(action, reason, ruleUUID string) map[string]interface{} {
 	return f
 }
 
-const cdnSecurityTopQuery = "query CdnSecurityAnalytics($zoneUuid: ID!, $minutes: Int!, $by: CdnSecurityTopBy!, $limit: Int!%s) { cdnSecurityTop(zoneUuid: $zoneUuid, minutes: $minutes, by: $by, limit: $limit%s) { key label events blocked challenged monitored rateLimited } }"
+// cdnSecurityTopQuery reads the ranking. displayLabel is the label REST gave: the name of the rule by RULE (a rule of
+// the zone or a protection of the platform, the key when it has none), the readable name of a few reasons by REASON,
+// label otherwise. The server resolves it, so the SDK reads no rule list. The ranking by rule is its own operation:
+// it is the one that makes the server read the rules of the zone.
+func cdnSecurityTopQuery(by string) string {
+	op := "CdnSecurityAnalytics"
+	if strings.EqualFold(by, CDNSecurityByRule) {
+		op = "CdnSecurityAnalyticsByRule"
+	}
+	return "query " + op + "($zoneUuid: ID!, $minutes: Int!, $by: CdnSecurityTopBy!, $limit: Int!%s) { cdnSecurityTop(zoneUuid: $zoneUuid, minutes: $minutes, by: $by, limit: $limit%s) { key displayLabel events blocked challenged monitored rateLimited } }"
+}
 
 const cdnSecurityTimelineQuery = "query CdnSecurityTimeline($zoneUuid: ID!, $minutes: Int!, $bucketSeconds: Int!%s) { cdnSecurityTimeline(zoneUuid: $zoneUuid, minutes: $minutes, bucketSeconds: $bucketSeconds%s) { ts blocked challenged monitored rateLimited } }"
 
@@ -65,49 +66,6 @@ func withSecurityFilter(query string, filter map[string]interface{}, vars map[st
 	query = strings.Replace(query, "%s", ", $filter: CdnSecurityTopFilter", 1)
 	return strings.Replace(query, "%s", ", filter: $filter", 1)
 }
-
-// cdnRuleLabels maps a rule matcher of the edge ("r" + the first 8 or all 32 hex digits of the rule uuid,
-// maybe "_blk") to the name of the zone rule, as the ranking by rule showed it.
-func (s *cdnService) cdnRuleLabels(ctx context.Context, zoneUUID string) (func(key string) string, error) {
-	rules, err := s.ListRules(ctx, zoneUUID)
-	if err != nil {
-		return nil, err
-	}
-	waf, err := s.ListWAFRules(ctx, zoneUUID)
-	if err != nil {
-		return nil, err
-	}
-	byFull := map[string]string{}
-	byShort := map[string][]string{}
-	seen := map[string]bool{}
-	for _, r := range append(rules, waf...) {
-		if seen[r.UUID] {
-			continue
-		}
-		seen[r.UUID] = true
-		clean := strings.ToLower(strings.ReplaceAll(r.UUID, "-", ""))
-		byFull[clean] = r.Name
-		if len(clean) >= 8 {
-			byShort[clean[:8]] = append(byShort[clean[:8]], r.Name)
-		}
-	}
-	return func(key string) string {
-		m := cdnMatcherRe.FindStringSubmatch(key)
-		if m == nil {
-			return ""
-		}
-		if len(m[1]) == 32 {
-			return byFull[m[1]]
-		}
-		// Two rules that share the prefix are told apart by the long name; the short one is not a guess.
-		if names := byShort[m[1]]; len(names) == 1 {
-			return names[0]
-		}
-		return ""
-	}, nil
-}
-
-var cdnMatcherRe = regexp.MustCompile(`^r([0-9a-f]{8}|[0-9a-f]{32})(_blk)?$`)
 
 func (s *cdnService) SecurityAnalytics(ctx context.Context, zoneUUID string, by string, params *CDNSecurityAnalyticsParams) (*CDNSecurityTopResponse, error) {
 	minutes, limit := cdnSecurityDefaultMinutes, cdnSecurityDefaultLimit
@@ -122,27 +80,20 @@ func (s *cdnService) SecurityAnalytics(ctx context.Context, zoneUUID string, by 
 		action, reason, ruleUUID = params.Action, params.Reason, params.RuleUUID
 	}
 	vars := map[string]interface{}{"zoneUuid": zoneUUID, "minutes": minutes, "by": strings.ToUpper(by), "limit": limit}
-	query := withSecurityFilter(cdnSecurityTopQuery, cdnSecurityFilter(action, reason, ruleUUID), vars)
+	query := withSecurityFilter(cdnSecurityTopQuery(by), cdnSecurityFilter(action, reason, ruleUUID), vars)
 	var data struct {
 		Rows []struct {
-			Key         string `json:"key"`
-			Label       string `json:"label"`
-			Events      int64  `json:"events"`
-			Blocked     int64  `json:"blocked"`
-			Challenged  int64  `json:"challenged"`
-			Monitored   int64  `json:"monitored"`
-			RateLimited int64  `json:"rateLimited"`
+			Key          string `json:"key"`
+			DisplayLabel string `json:"displayLabel"`
+			Events       int64  `json:"events"`
+			Blocked      int64  `json:"blocked"`
+			Challenged   int64  `json:"challenged"`
+			Monitored    int64  `json:"monitored"`
+			RateLimited  int64  `json:"rateLimited"`
 		} `json:"cdnSecurityTop"`
 	}
 	if err := s.client.graphQL(ctx, query, vars, &data); err != nil {
 		return nil, err
-	}
-	var ruleLabel func(string) string
-	if strings.EqualFold(by, CDNSecurityByRule) && len(data.Rows) > 0 {
-		var err error
-		if ruleLabel, err = s.cdnRuleLabels(ctx, zoneUUID); err != nil {
-			return nil, err
-		}
 	}
 	out := &CDNSecurityTopResponse{
 		ZoneUUID:      zoneUUID,
@@ -155,19 +106,8 @@ func (s *cdnService) SecurityAnalytics(ctx context.Context, zoneUUID string, by 
 		Data:               make([]CDNSecurityTopRow, 0, len(data.Rows)),
 	}
 	for _, r := range data.Rows {
-		label := r.Label
-		switch {
-		case ruleLabel != nil:
-			if name := ruleLabel(r.Key); name != "" {
-				label = name
-			}
-		case strings.EqualFold(by, CDNSecurityByReason):
-			if l, ok := cdnSecurityReasonLabels[r.Key]; ok {
-				label = l
-			}
-		}
 		out.Data = append(out.Data, CDNSecurityTopRow{
-			Key: r.Key, Label: label, Events: r.Events, Blocked: r.Blocked, Challenged: r.Challenged,
+			Key: r.Key, Label: r.DisplayLabel, Events: r.Events, Blocked: r.Blocked, Challenged: r.Challenged,
 			Monitored: r.Monitored, RateLimited: r.RateLimited,
 		})
 	}

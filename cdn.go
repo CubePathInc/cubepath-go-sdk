@@ -279,7 +279,9 @@ type CDNSecurityTimelineParams struct {
 	RuleUUID      string
 }
 
-// CDNSecurityTopRow is one row of the ranking of the security events.
+// CDNSecurityTopRow is one row of the ranking of the security events. Label is the readable name of Key: by rule the
+// name of the rule (of the zone, written by the customer, or of a protection of the platform), the key when it has
+// none; by reason the readable name of a few reasons; by asn the organization; the key otherwise.
 type CDNSecurityTopRow struct {
 	Key         string `json:"key"`
 	Label       string `json:"label"`

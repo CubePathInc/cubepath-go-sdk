@@ -128,3 +128,57 @@ func TestRoundIsTheRoundOfREST(t *testing.T) {
 		}
 	}
 }
+
+// SecurityAnalytics by rule and by reason give the labels of the REST route: the names of the managed protections
+// (bf_js "Bot protection: browser signals"...), the key when the rule has no name (allow_methods), and the readable
+// name of four reasons. The GraphQL answer is what the server resolves for the same rows (displayLabel); the SDK
+// sends one GraphQL request and reads no rule list.
+func TestCDNSecurityAnalyticsLabelsAreTheLabelsOfREST(t *testing.T) {
+	for _, tc := range []struct {
+		by, gql, rest string
+	}{
+		{
+			CDNSecurityByRule,
+			`[{"key":"bf_js","displayLabel":"Bot protection: browser signals","events":6171,"blocked":38,"challenged":0,"monitored":6133,"rateLimited":0},` +
+				`{"key":"bf_tool","displayLabel":"Bot protection: known scripting tool","events":408,"blocked":26,"challenged":12,"monitored":370,"rateLimited":0},` +
+				`{"key":"bf_nojs","displayLabel":"Bot protection: no browser signals","events":312,"blocked":0,"challenged":2,"monitored":310,"rateLimited":0},` +
+				`{"key":"bf_chr","displayLabel":"Bot protection: browser without client hints","events":81,"blocked":9,"challenged":2,"monitored":70,"rateLimited":0},` +
+				`{"key":"bf_nav","displayLabel":"Bot protection: browser without Accept-Language","events":20,"blocked":20,"challenged":0,"monitored":0,"rateLimited":0},` +
+				`{"key":"bf_ja4","displayLabel":"Bot protection: browser fingerprint mismatch","events":8,"blocked":0,"challenged":5,"monitored":3,"rateLimited":0},` +
+				`{"key":"bf_fake","displayLabel":"Bot protection: fake search crawler","events":7,"blocked":3,"challenged":2,"monitored":2,"rateLimited":0},` +
+				`{"key":"allow_methods","displayLabel":"allow_methods","events":3,"blocked":3,"challenged":0,"monitored":0,"rateLimited":0}]`,
+			`[{"key":"bf_js","label":"Bot protection: browser signals","events":6171,"blocked":38,"challenged":0,"monitored":6133,"rate_limited":0},` +
+				`{"key":"bf_tool","label":"Bot protection: known scripting tool","events":408,"blocked":26,"challenged":12,"monitored":370,"rate_limited":0},` +
+				`{"key":"bf_nojs","label":"Bot protection: no browser signals","events":312,"blocked":0,"challenged":2,"monitored":310,"rate_limited":0},` +
+				`{"key":"bf_chr","label":"Bot protection: browser without client hints","events":81,"blocked":9,"challenged":2,"monitored":70,"rate_limited":0},` +
+				`{"key":"bf_nav","label":"Bot protection: browser without Accept-Language","events":20,"blocked":20,"challenged":0,"monitored":0,"rate_limited":0},` +
+				`{"key":"bf_ja4","label":"Bot protection: browser fingerprint mismatch","events":8,"blocked":0,"challenged":5,"monitored":3,"rate_limited":0},` +
+				`{"key":"bf_fake","label":"Bot protection: fake search crawler","events":7,"blocked":3,"challenged":2,"monitored":2,"rate_limited":0},` +
+				`{"key":"allow_methods","label":"allow_methods","events":3,"blocked":3,"challenged":0,"monitored":0,"rate_limited":0}]`,
+		},
+		{
+			CDNSecurityByReason,
+			`[{"key":"bot_js_score","displayLabel":"Browser signals scored low","events":6171,"blocked":38,"challenged":0,"monitored":6133,"rateLimited":0},` +
+				`{"key":"bot_tool_ua","displayLabel":"bot_tool_ua","events":396,"blocked":26,"challenged":0,"monitored":370,"rateLimited":0},` +
+				`{"key":"bot_no_score","displayLabel":"No browser signals after several pages","events":310,"blocked":0,"challenged":0,"monitored":310,"rateLimited":0},` +
+				`{"key":"bot_ja4_mismatch","displayLabel":"Browser fingerprint does not match its User-Agent","events":3,"blocked":0,"challenged":0,"monitored":3,"rateLimited":0},` +
+				`{"key":"invalid_method","displayLabel":"invalid_method","events":3,"blocked":3,"challenged":0,"monitored":0,"rateLimited":0}]`,
+			`[{"key":"bot_js_score","label":"Browser signals scored low","events":6171,"blocked":38,"challenged":0,"monitored":6133,"rate_limited":0},` +
+				`{"key":"bot_tool_ua","label":"bot_tool_ua","events":396,"blocked":26,"challenged":0,"monitored":370,"rate_limited":0},` +
+				`{"key":"bot_no_score","label":"No browser signals after several pages","events":310,"blocked":0,"challenged":0,"monitored":310,"rate_limited":0},` +
+				`{"key":"bot_ja4_mismatch","label":"Browser fingerprint does not match its User-Agent","events":3,"blocked":0,"challenged":0,"monitored":3,"rate_limited":0},` +
+				`{"key":"invalid_method","label":"invalid_method","events":3,"blocked":3,"challenged":0,"monitored":0,"rate_limited":0}]`,
+		},
+	} {
+		api, c := newFakeAPI(t, constGraphQL(`{"data":{"cdnSecurityTop":`+tc.gql+`}}`))
+		got, err := c.CDN.SecurityAnalytics(context.Background(), parityZone, tc.by, &CDNSecurityAnalyticsParams{Minutes: 10080, Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertJSONEqual(t, "security-analytics "+tc.by, got, `{"zone_uuid":"`+parityZone+`","domain":"","period_minutes":10080,`+
+			`"by":"`+tc.by+`","retention_days":30,"visitor_data_visible":false,"data":`+tc.rest+`}`)
+		if len(api.requests) != 1 || api.requests[0].Path != "/graphql" {
+			t.Errorf("%s: want one GraphQL request, got %+v", tc.by, api.requests)
+		}
+	}
+}

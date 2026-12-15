@@ -330,19 +330,26 @@ func TestContractTopJa4(t *testing.T) {
 	assertJSONEqual(t, f.id, got, want)
 }
 
+// The label of each row is the displayLabel the server resolved (by rule the name of the rule, of a rule of the zone or
+// of a protection of the platform): the ranking is one GraphQL request and no read of the rules (graphqlCase fails on
+// any other request).
 func TestContractSecurityAnalytics(t *testing.T) {
-	f := loadFixture(t, "cdn-security-analytics")
-	got := graphqlCase(t, f, nil, nil, nil, func(c *Client) (interface{}, error) {
-		return c.CDN.SecurityAnalytics(context.Background(), f.zone(), f.qString("by"), &CDNSecurityAnalyticsParams{Minutes: f.qInt("minutes"), Limit: f.qInt("limit")})
-	}).(*CDNSecurityTopResponse)
-	var want CDNSecurityTopResponse
-	if err := json.Unmarshal(f.rest, &want); err != nil {
-		t.Fatal(err)
+	for _, id := range []string{"cdn-security-analytics", "cdn-security-analytics-rule"} {
+		t.Run(id, func(t *testing.T) {
+			f := loadFixture(t, id)
+			got := graphqlCase(t, f, nil, nil, nil, func(c *Client) (interface{}, error) {
+				return c.CDN.SecurityAnalytics(context.Background(), f.zone(), f.qString("by"), &CDNSecurityAnalyticsParams{Minutes: f.qInt("minutes"), Limit: f.qInt("limit")})
+			}).(*CDNSecurityTopResponse)
+			var want CDNSecurityTopResponse
+			if err := json.Unmarshal(f.rest, &want); err != nil {
+				t.Fatal(err)
+			}
+			// Not in GraphQL: the domain, and whether the caller holds cdn_visitors:view (false unless the ranking is
+			// by a visitor dimension, which only answers with it).
+			want.Domain, want.VisitorDataVisible = "", false
+			assertJSONEqual(t, f.id, got, want)
+		})
 	}
-	// Not in GraphQL: the domain, and whether the caller holds cdn_visitors:view (false unless the ranking is
-	// by a visitor dimension, which only answers with it).
-	want.Domain, want.VisitorDataVisible = "", false
-	assertJSONEqual(t, f.id, got, want)
 }
 
 func TestContractSecurityTimeline(t *testing.T) {
