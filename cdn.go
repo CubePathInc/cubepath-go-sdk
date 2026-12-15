@@ -42,7 +42,9 @@ type CDNService interface {
 	// the CDNMetric constants. The report is read through the GraphQL API and has the keys the
 	// REST route had, except the zone "domain" and the window "from" and "to" (only the summary
 	// carries its window), which GraphQL does not return. CDNMetricWAFEvents takes Limit (default 50)
-	// and MinScore; its client_ip is null without the cdn_visitors:view permission.
+	// and MinScore; its client_ip is null without the cdn_visitors:view permission. CDNMetricCache,
+	// CDNMetricTopCachedURLs and CDNMetricTopUncachedURLs do not apply the AnalyticsDays of the cache
+	// limits of the zone: REST refused a longer window with a 400, GraphQL does not check it.
 	GetMetrics(ctx context.Context, zoneUUID string, metricType string, params *CDNMetricsParams) (json.RawMessage, error)
 
 	// Actions

@@ -285,3 +285,54 @@ func TestSecurityAnalyticsWithoutDomainIsDocumented(t *testing.T) {
 		t.Errorf("the comment of CDNSecurityTopResponse does not say that Domain is empty: %q", doc)
 	}
 }
+
+// The REST routes of cache, top-cached-urls and top-uncached-urls refused with a 400 (cdn_cache_limit:analytics_days) a
+// window that reached back further than the cache analytics days of the zone (CacheLimits.AnalyticsDays, check_cache_window
+// in cubepath-api). The GraphQL fields that replace them do not check it, and GetMetrics does not read the zone to check it
+// itself: the whole window comes back in one GraphQL request. The README and the comment of GetMetrics say so.
+func TestCDNCacheAnalyticsDaysIsNotAppliedAndIsDocumented(t *testing.T) {
+	for metric, field := range map[string]string{
+		CDNMetricCache:           "cdnCache",
+		CDNMetricTopCachedURLs:   "cdnTopCachedUrls",
+		CDNMetricTopUncachedURLs: "cdnTopUncachedUrls",
+	} {
+		api, c := newFakeAPI(t, constGraphQL(`{"data":{"`+field+`":[]}}`))
+		if _, err := c.CDN.GetMetrics(context.Background(), parityZone, metric, &CDNMetricsParams{Minutes: 30 * 1440}); err != nil {
+			t.Fatalf("%s: %v", metric, err)
+		}
+		if len(api.requests) != 1 || api.requests[0].Path != "/graphql" {
+			t.Fatalf("%s: want one GraphQL request and no zone read, got %+v; the docs below are wrong", metric, api.requests)
+		}
+	}
+
+	b, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	documented := false
+	for _, sentence := range strings.Split(string(b), ". ") {
+		if strings.Contains(sentence, "`cache`") && strings.Contains(sentence, "`top-cached-urls`") &&
+			strings.Contains(sentence, "`top-uncached-urls`") && strings.Contains(sentence, "`CacheLimits.AnalyticsDays`") &&
+			strings.Contains(sentence, "`cdn_cache_limit:analytics_days`") {
+			documented = true
+		}
+	}
+	if !documented {
+		t.Error("README.md does not say that GetMetrics cache, top-cached-urls and top-uncached-urls do not apply the cache analytics days of the zone")
+	}
+
+	f, err := parser.ParseFile(token.NewFileSet(), "cdn.go", nil, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc string
+	ast.Inspect(f, func(n ast.Node) bool {
+		if m, ok := n.(*ast.Field); ok && len(m.Names) == 1 && m.Names[0].Name == "GetMetrics" {
+			doc = m.Doc.Text()
+		}
+		return true
+	})
+	if !strings.Contains(doc, "AnalyticsDays") {
+		t.Errorf("the comment of CDNService.GetMetrics does not say that the cache reports do not apply AnalyticsDays: %q", doc)
+	}
+}
