@@ -420,6 +420,13 @@ group, err := client.Firewall.Create(ctx, &cubepath.CreateFirewallGroupRequest{
     },
 })
 
+// Copy it, with its rules, into another project of the organization. Both fields are optional:
+// without ProjectID the copy stays in the same project, without Name it keeps the source name
+// in another project when it is free there and otherwise gets " (copy)" added.
+staging, err := client.Firewall.Clone(ctx, group.ID, &cubepath.CloneFirewallGroupRequest{
+    ProjectID: stagingProjectID,
+})
+
 // Replace the groups of a VPS (at most 10, in priority order; an empty list removes them)
 res, err := client.Firewall.AssignToVPS(ctx, vpsID, &cubepath.VPSFirewallGroupsRequest{
     FirewallGroupIDs: []int{group.ID},

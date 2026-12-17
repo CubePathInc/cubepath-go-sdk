@@ -154,6 +154,34 @@ func TestFirewallUpdateUsesPut(t *testing.T) {
 	}
 }
 
+func TestFirewallClone(t *testing.T) {
+	var rec recorded
+	c := newTestClient(t, 201, `{"id":6,"name":"web","project_id":14,"enabled":true,"rules":[{"direction":"in","protocol":"tcp","port":"443"}]}`, &rec)
+	g, err := c.Firewall.Clone(context.Background(), 5, &CloneFirewallGroupRequest{ProjectID: 14, Name: "web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Method != http.MethodPost || rec.Path != "/firewall/groups/5/clone" || rec.Query != "" {
+		t.Fatalf("got %+v", rec)
+	}
+	if len(rec.Body) != 2 || rec.Body["project_id"] != 14.0 || rec.Body["name"] != "web" {
+		t.Fatalf("body %v", rec.Body)
+	}
+	if g.ID != 6 || g.ProjectID != 14 || len(g.Rules) != 1 {
+		t.Fatalf("decoded %+v", g)
+	}
+	// Without a request, or with its zero value, the body is an empty object: the API picks the
+	// project of the source and the name.
+	for _, req := range []*CloneFirewallGroupRequest{nil, {}} {
+		if _, err := c.Firewall.Clone(context.Background(), 5, req); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Body == nil || len(rec.Body) != 0 {
+			t.Fatalf("body %v, want {}", rec.Body)
+		}
+	}
+}
+
 func TestFirewallGetFromList(t *testing.T) {
 	var rec recorded
 	c := newTestClient(t, 200, `[{"id":4,"name":"a"},{"id":5,"name":"b"}]`, &rec)
