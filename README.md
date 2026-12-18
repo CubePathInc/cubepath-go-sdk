@@ -963,6 +963,8 @@ err = client.ManagedDatabases.Update(ctx, created.UUID, &cubepath.UpdateManagedD
     AllowedCIDRs:     []string{"203.0.113.0/24"},
     AllowedCIDRLists: []string{officeListUUID},
 })
+// ClearAllowedCIDRs / ClearAllowedCIDRLists drop one part; OpenToAnyAddress drops both.
+err = client.ManagedDatabases.Update(ctx, created.UUID, &cubepath.UpdateManagedDatabaseRequest{OpenToAnyAddress: true})
 
 // Scaling, configuration and credential rotation
 replicas := 3

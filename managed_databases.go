@@ -3,6 +3,7 @@ package cubepath
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 )
@@ -237,11 +238,11 @@ type ManagedDatabaseBackupUpdate struct {
 // UpdateManagedDatabaseRequest represents a request to update the name, label, backup
 // policy or allowed networks of a Managed Database. At least one field is required.
 //
-// AllowedCIDRs replaces the networks typed on the database. Without lists it must not be
-// empty: to open the database to any address again, set OpenToAnyAddress. With lists
-// (AllowedCIDRLists replaces the lists used), OpenToAnyAddress only clears the typed
-// networks and ClearAllowedCIDRLists only clears the lists; the database is open to any
-// address only when both are cleared. A part left unset keeps its value.
+// AllowedCIDRs replaces the networks typed on the database and AllowedCIDRLists the lists it
+// uses; a part left unset keeps its value. ClearAllowedCIDRs clears only the typed networks and
+// ClearAllowedCIDRLists only the lists (the effective set must not end up empty while one part
+// is left). OpenToAnyAddress clears both, which opens the database to any address again; it
+// cannot be combined with the other four.
 type UpdateManagedDatabaseRequest struct {
 	Name             *string                      `json:"name,omitempty"`
 	Label            *string                      `json:"label,omitempty"`
@@ -250,12 +251,12 @@ type UpdateManagedDatabaseRequest struct {
 	OpenToAnyAddress bool                         `json:"-"`
 
 	AllowedCIDRLists      []string `json:"-"`
+	ClearAllowedCIDRs     bool     `json:"-"`
 	ClearAllowedCIDRLists bool     `json:"-"`
 }
 
-// MarshalJSON writes allowed_cidrs only when AllowedCIDRs is set, and an explicit null for
-// OpenToAnyAddress, which is how the API clears the typed networks. The same goes for
-// allowed_cidr_lists with AllowedCIDRLists and ClearAllowedCIDRLists.
+// MarshalJSON writes allowed_cidrs and allowed_cidr_lists only when they are set, and an
+// explicit null to clear one of them; OpenToAnyAddress writes null for both.
 func (r UpdateManagedDatabaseRequest) MarshalJSON() ([]byte, error) {
 	body := map[string]interface{}{}
 	if r.Name != nil {
@@ -267,9 +268,17 @@ func (r UpdateManagedDatabaseRequest) MarshalJSON() ([]byte, error) {
 	if r.Backup != nil {
 		body["backup"] = r.Backup
 	}
+	if r.OpenToAnyAddress {
+		if len(r.AllowedCIDRs) > 0 || len(r.AllowedCIDRLists) > 0 || r.ClearAllowedCIDRs || r.ClearAllowedCIDRLists {
+			return nil, errors.New("cubepath: OpenToAnyAddress cannot be combined with AllowedCIDRs, AllowedCIDRLists or their Clear fields")
+		}
+		body["allowed_cidrs"] = nil
+		body["allowed_cidr_lists"] = nil
+		return json.Marshal(body)
+	}
 	if len(r.AllowedCIDRs) > 0 {
 		body["allowed_cidrs"] = r.AllowedCIDRs
-	} else if r.OpenToAnyAddress {
+	} else if r.ClearAllowedCIDRs {
 		body["allowed_cidrs"] = nil
 	}
 	if len(r.AllowedCIDRLists) > 0 {
