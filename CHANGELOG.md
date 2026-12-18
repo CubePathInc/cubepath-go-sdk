@@ -7,4 +7,4 @@
 - `CloudAlerts.RotateNotificationChannelSecret` creates a new signing secret for a signed webhook channel; the previous one stays valid for 24 hours.
 - `NotificationChannel` has `SigningSecret` (only on creation of a signed webhook) and `Warnings`. The secret settings in `Config` come back masked for every type, Slack and Discord included.
 - `CloudAlertService` has two new methods, so a type that implements the interface must add them.
-- `NotificationChannelType` follows what `GET /triggers/notificators/types` serves; the `NeedsPlan` field it declared is removed because the API never sends it. `NotificationChannelSecretRotation` keeps only `id`, `type`, `config` and `signing_secret` of the rotate-secret answer.
+- `NotificationChannelType` follows what `GET /triggers/notificators/types` serves; the `NeedsPlan` field it declared is removed because the API never sends it.
