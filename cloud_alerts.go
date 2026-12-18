@@ -524,3 +524,27 @@ func (s *cloudAlertService) RotateNotificationChannelSecret(ctx context.Context,
 	}
 	return &rotation, nil
 }
+
+// String hides the signing secret, which the API shows only once, from %v, %+v and logs.
+func (c NotificationChannel) String() string {
+	type plain NotificationChannel
+	if c.SigningSecret != "" {
+		c.SigningSecret = "[redacted]"
+	}
+	return fmt.Sprintf("%+v", plain(c))
+}
+
+// GoString hides the signing secret from %#v.
+func (c NotificationChannel) GoString() string { return c.String() }
+
+// String hides the signing secret, which the API shows only once, from %v, %+v and logs.
+func (r NotificationChannelSecretRotation) String() string {
+	type plain NotificationChannelSecretRotation
+	if r.SigningSecret != "" {
+		r.SigningSecret = "[redacted]"
+	}
+	return fmt.Sprintf("%+v", plain(r))
+}
+
+// GoString hides the signing secret from %#v.
+func (r NotificationChannelSecretRotation) GoString() string { return r.String() }
