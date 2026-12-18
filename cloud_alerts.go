@@ -289,11 +289,9 @@ type NotificationChannelType struct {
 	Group  string                     `json:"group"`
 	Fields []NotificationChannelField `json:"fields"`
 	// SupportsResolve is true when a recovery closes the incident at the provider.
-	SupportsResolve bool `json:"supports_resolve"`
-	SupportsEvents  bool `json:"supports_events"`
-	// NeedsPlan is true when the type needs a plan with Cloud Alerts.
-	NeedsPlan bool                    `json:"needs_plan"`
-	Test      NotificationChannelTest `json:"test"`
+	SupportsResolve bool                    `json:"supports_resolve"`
+	SupportsEvents  bool                    `json:"supports_events"`
+	Test            NotificationChannelTest `json:"test"`
 }
 
 // NotificationChannelTest says how the test of a channel behaves.
