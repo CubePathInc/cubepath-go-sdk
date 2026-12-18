@@ -36,6 +36,10 @@ type CloudAlertService interface {
 	CreateNotificationChannel(ctx context.Context, req *CreateNotificationChannelRequest) (*NotificationChannel, error)
 	UpdateNotificationChannel(ctx context.Context, channelID string, req *UpdateNotificationChannelRequest) (*NotificationChannel, error)
 	DeleteNotificationChannel(ctx context.Context, channelID string) error
+	// ListNotificationChannelTypes returns the channel types and the settings each one takes.
+	ListNotificationChannelTypes(ctx context.Context) (*NotificationChannelTypes, error)
+	// RotateNotificationChannelSecret creates a new signing secret for a signed webhook channel.
+	RotateNotificationChannelSecret(ctx context.Context, channelID string) (*NotificationChannelSecretRotation, error)
 }
 
 // Cloud Alert target types. The API is the source of truth for what can be watched (see
@@ -89,9 +93,22 @@ const (
 
 // Notification channel types.
 const (
-	NotificationChannelSlack   = "slack"
-	NotificationChannelDiscord = "discord"
-	NotificationChannelEmail   = "email"
+	NotificationChannelSlack         = "slack"
+	NotificationChannelDiscord       = "discord"
+	NotificationChannelEmail         = "email"
+	NotificationChannelPagerDuty     = "pagerduty"
+	NotificationChannelSquadcast     = "squadcast"
+	NotificationChannelBetterStack   = "betterstack"
+	NotificationChannelSignedWebhook = "signed_webhook"
+	NotificationChannelTeams         = "teams"
+	NotificationChannelTelegram      = "telegram"
+)
+
+// Groups of notification channel types, as ListNotificationChannelTypes reports them.
+const (
+	NotificationChannelGroupMessaging = "messaging"
+	NotificationChannelGroupOnCall    = "oncall"
+	NotificationChannelGroupGeneric   = "generic"
 )
 
 // CloudAlertListOptions filters List. Status is "enabled", "disabled", "triggered" or
@@ -216,8 +233,9 @@ type CloudAlertEvent struct {
 	CreatedAt   string                 `json:"created_at"`
 }
 
-// NotificationChannel is a destination for alert notifications. Webhook URLs in Config are
-// masked in responses.
+// NotificationChannel is a destination for alert notifications. The secret settings in Config
+// (webhook URLs, routing keys, bot tokens) are masked in every response; send the mask back, or
+// leave the setting out, to keep the stored value.
 type NotificationChannel struct {
 	ID        string                 `json:"id"`
 	Name      string                 `json:"name"`
@@ -226,11 +244,21 @@ type NotificationChannel struct {
 	Enabled   bool                   `json:"enabled"`
 	CreatedAt string                 `json:"created_at"`
 	UpdatedAt string                 `json:"updated_at"`
+	// SigningSecret is the signing secret of a new "signed_webhook" channel. It is returned only
+	// when the channel is created (and by RotateNotificationChannelSecret): store it then.
+	SigningSecret string `json:"signing_secret,omitempty"`
+	// Warnings are advice about the settings that were saved, for example a Teams URL whose
+	// domain does not belong to Microsoft.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // CreateNotificationChannelRequest represents a request to create a notification channel.
-// Slack and Discord need an HTTPS "webhook_url" in Config; email needs no settings (the
-// organization's email is used). Enabled defaults to true.
+// Config holds one flat map of text settings and the API stores the secret ones encrypted:
+// "webhook_url" for Slack, Discord, Squadcast, Better Stack, Teams and signed webhooks,
+// "routing_key" (with "region" us or eu) for PagerDuty, "bot_token" and "chat_id" for Telegram,
+// and the optional "severity", "lang" and "auth_token". ListNotificationChannelTypes gives the
+// exact list for each type. Email needs no settings (the organization's email is used).
+// Enabled defaults to true.
 type CreateNotificationChannelRequest struct {
 	Name    string                 `json:"name"`
 	Type    string                 `json:"type"`
@@ -244,6 +272,61 @@ type UpdateNotificationChannelRequest struct {
 	Name    *string                `json:"name,omitempty"`
 	Config  map[string]interface{} `json:"config,omitempty"`
 	Enabled *bool                  `json:"enabled,omitempty"`
+}
+
+// NotificationChannelTypes is the answer of ListNotificationChannelTypes.
+type NotificationChannelTypes struct {
+	Version int                       `json:"version"`
+	Types   []NotificationChannelType `json:"types"`
+}
+
+// NotificationChannelType describes a type of notification channel (see the
+// NotificationChannel* constants).
+type NotificationChannelType struct {
+	ID    string            `json:"id"`
+	Label map[string]string `json:"label"`
+	// Group is one of the NotificationChannelGroup* constants.
+	Group  string                     `json:"group"`
+	Fields []NotificationChannelField `json:"fields"`
+	// SupportsResolve is true when a recovery closes the incident at the provider.
+	SupportsResolve bool `json:"supports_resolve"`
+	SupportsEvents  bool `json:"supports_events"`
+	// NeedsPlan is true when the type needs a plan with Cloud Alerts.
+	NeedsPlan bool                    `json:"needs_plan"`
+	Test      NotificationChannelTest `json:"test"`
+}
+
+// NotificationChannelTest says how the test of a channel behaves.
+type NotificationChannelTest struct {
+	// Steps is 2 when the test opens and then closes an incident.
+	Steps int `json:"steps"`
+	// MayNotifyOncall is true when the test can page the person on call.
+	MayNotifyOncall bool `json:"may_notify_oncall"`
+}
+
+// NotificationChannelField is one setting of a channel type. Secret settings are stored
+// encrypted and come back masked; Generated ones are created by the API.
+type NotificationChannelField struct {
+	Name      string            `json:"name"`
+	Secret    bool              `json:"secret"`
+	Required  bool              `json:"required"`
+	Kind      string            `json:"kind"`
+	Enum      []string          `json:"enum,omitempty"`
+	Default   interface{}       `json:"default,omitempty"`
+	MinLen    *int              `json:"min_len,omitempty"`
+	MaxLen    *int              `json:"max_len,omitempty"`
+	Pattern   string            `json:"pattern,omitempty"`
+	Help      map[string]string `json:"help,omitempty"`
+	Generated bool              `json:"generated,omitempty"`
+}
+
+// NotificationChannelSecretRotation is the answer of RotateNotificationChannelSecret. The new
+// SigningSecret is shown only here; the previous one stays valid for 24 hours.
+type NotificationChannelSecretRotation struct {
+	ID            string                 `json:"id"`
+	Type          string                 `json:"type"`
+	Config        map[string]interface{} `json:"config"`
+	SigningSecret string                 `json:"signing_secret"`
 }
 
 // AlertCatalog is what can be watched with Cloud Alerts.
@@ -424,4 +507,20 @@ func (s *cloudAlertService) UpdateNotificationChannel(ctx context.Context, chann
 
 func (s *cloudAlertService) DeleteNotificationChannel(ctx context.Context, channelID string) error {
 	return s.client.del(ctx, "/triggers/notificators/"+url.PathEscape(channelID))
+}
+
+func (s *cloudAlertService) ListNotificationChannelTypes(ctx context.Context) (*NotificationChannelTypes, error) {
+	var types NotificationChannelTypes
+	if err := s.client.get(ctx, "/triggers/notificators/types", &types); err != nil {
+		return nil, err
+	}
+	return &types, nil
+}
+
+func (s *cloudAlertService) RotateNotificationChannelSecret(ctx context.Context, channelID string) (*NotificationChannelSecretRotation, error) {
+	var rotation NotificationChannelSecretRotation
+	if err := s.client.post(ctx, "/triggers/notificators/"+url.PathEscape(channelID)+"/rotate-secret", nil, &rotation); err != nil {
+		return nil, err
+	}
+	return &rotation, nil
 }

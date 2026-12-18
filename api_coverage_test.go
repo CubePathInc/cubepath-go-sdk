@@ -3,6 +3,7 @@ package cubepath
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -237,6 +238,22 @@ func TestEndpointRoutes(t *testing.T) {
 			_, err := c.CloudAlerts.UpdateNotificationChannel(ctx, "n1", &UpdateNotificationChannelRequest{Enabled: &yes})
 			return err
 		}, "PUT", "/triggers/notificators/n1", "", map[string]interface{}{"enabled": true}},
+		{"channels types", 200, `{"version":1,"types":[]}`, func(c *Client) error {
+			_, err := c.CloudAlerts.ListNotificationChannelTypes(ctx)
+			return err
+		}, "GET", "/triggers/notificators/types", "", nil},
+		{"channels rotate", 200, `{"id":"n1","type":"signed_webhook","config":{},"signing_secret":"whsec_x"}`, func(c *Client) error {
+			r, err := c.CloudAlerts.RotateNotificationChannelSecret(ctx, "n1")
+			if err == nil && r.SigningSecret != "whsec_x" {
+				return fmt.Errorf("rotation %+v", r)
+			}
+			return err
+		}, "POST", "/triggers/notificators/n1/rotate-secret", "", nil},
+		{"channels create pagerduty", 201, `{"id":"n2"}`, func(c *Client) error {
+			_, err := c.CloudAlerts.CreateNotificationChannel(ctx, &CreateNotificationChannelRequest{Name: "oncall", Type: NotificationChannelPagerDuty,
+				Config: map[string]interface{}{"routing_key": "k", "region": "eu"}})
+			return err
+		}, "POST", "/triggers/notificators/", "", map[string]interface{}{"name": "oncall", "type": "pagerduty", "config": map[string]interface{}{"routing_key": "k", "region": "eu"}}},
 		{"channels delete", 204, ``, func(c *Client) error { return c.CloudAlerts.DeleteNotificationChannel(ctx, "n1") },
 			"DELETE", "/triggers/notificators/n1", "", nil},
 
