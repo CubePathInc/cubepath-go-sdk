@@ -956,6 +956,14 @@ fmt.Println(creds.URI)
 _, err = client.ManagedDatabases.CreateDatabase(ctx, created.UUID, "app")
 user, err := client.ManagedDatabases.CreateUser(ctx, created.UUID, &cubepath.CreateManagedDatabaseUserRequest{Username: "app"})
 
+// Allowed networks: typed CIDRs and/or up to 10 of your Managed Lists of kind ip (uuids).
+// db.AllowedCIDRs and db.AllowedCIDRLists are what you set; db.AllowedCIDRsEffective is
+// what the firewall applies (nil = any address). Editing a list updates the databases that use it.
+err = client.ManagedDatabases.Update(ctx, created.UUID, &cubepath.UpdateManagedDatabaseRequest{
+    AllowedCIDRs:     []string{"203.0.113.0/24"},
+    AllowedCIDRLists: []string{officeListUUID},
+})
+
 // Scaling, configuration and credential rotation
 replicas := 3
 _, err = client.ManagedDatabases.Scale(ctx, created.UUID, &cubepath.ScaleManagedDatabaseRequest{Replicas: &replicas})

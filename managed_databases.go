@@ -143,8 +143,15 @@ type ManagedDatabase struct {
 	ReadHost    *string `json:"read_host"`
 	BillingType string  `json:"billing_type"`
 	UpdatedAt   string  `json:"updated_at"`
-	// AllowedCIDRs are the networks that can connect; nil means any address.
+	// AllowedCIDRs are the networks typed on the database (not the ones that come from its
+	// lists); nil means none were typed.
 	AllowedCIDRs []string `json:"allowed_cidrs"`
+	// AllowedCIDRLists are the uuids of the Managed Lists (kind ip) whose items are also
+	// allowed to connect. Empty when the database uses no list.
+	AllowedCIDRLists []string `json:"allowed_cidr_lists"`
+	// AllowedCIDRsEffective is what the firewall applies: AllowedCIDRs plus the items of
+	// AllowedCIDRLists, sorted and without duplicates. nil means any address can connect.
+	AllowedCIDRsEffective []string `json:"allowed_cidrs_effective"`
 	// RestoreReport is set on a finished Apache Kafka restore; nil otherwise.
 	RestoreReport *ManagedDatabaseRestoreReport `json:"restore_report"`
 }
@@ -191,8 +198,10 @@ type ManagedDatabaseBackupConfig struct {
 // plan (see ManagedDatabasePlan.Versions); PlanUUID comes from ListPlans. Replicas is the
 // number of servers: 1 by default, or 3 for high availability (check the node counts of the
 // engine). Topology defaults per engine. AllowedCIDRs limits the networks that can connect
-// (IPv4 or IPv6 CIDR, at most 32; private, loopback, link-local and carrier-grade NAT ranges
-// are refused); leave it nil to leave the database open to any address.
+// (IPv4 or IPv6 CIDR; private, loopback, link-local and carrier-grade NAT ranges are
+// refused). AllowedCIDRLists adds the items of up to 10 of your Managed Lists of kind ip
+// (uuids). The effective set, typed networks plus list items, has at most 32 entries and is
+// never empty when either is given; leave both nil to leave the database open to any address.
 type CreateManagedDatabaseRequest struct {
 	ProjectID int                          `json:"project_id"`
 	Name      string                       `json:"name"`
@@ -203,7 +212,8 @@ type CreateManagedDatabaseRequest struct {
 	Topology  string                       `json:"topology,omitempty"`
 	Backup    *ManagedDatabaseBackupConfig `json:"backup,omitempty"`
 
-	AllowedCIDRs []string `json:"allowed_cidrs,omitempty"`
+	AllowedCIDRs     []string `json:"allowed_cidrs,omitempty"`
+	AllowedCIDRLists []string `json:"allowed_cidr_lists,omitempty"`
 }
 
 // ManagedDatabaseCreated is the response of a creation. Provisioning continues in the
@@ -227,18 +237,25 @@ type ManagedDatabaseBackupUpdate struct {
 // UpdateManagedDatabaseRequest represents a request to update the name, label, backup
 // policy or allowed networks of a Managed Database. At least one field is required.
 //
-// AllowedCIDRs replaces the list of networks that can connect; it must not be empty. To
-// open the database to any address again, set OpenToAnyAddress.
+// AllowedCIDRs replaces the networks typed on the database. Without lists it must not be
+// empty: to open the database to any address again, set OpenToAnyAddress. With lists
+// (AllowedCIDRLists replaces the lists used), OpenToAnyAddress only clears the typed
+// networks and ClearAllowedCIDRLists only clears the lists; the database is open to any
+// address only when both are cleared. A part left unset keeps its value.
 type UpdateManagedDatabaseRequest struct {
 	Name             *string                      `json:"name,omitempty"`
 	Label            *string                      `json:"label,omitempty"`
 	Backup           *ManagedDatabaseBackupUpdate `json:"backup,omitempty"`
 	AllowedCIDRs     []string                     `json:"-"`
 	OpenToAnyAddress bool                         `json:"-"`
+
+	AllowedCIDRLists      []string `json:"-"`
+	ClearAllowedCIDRLists bool     `json:"-"`
 }
 
 // MarshalJSON writes allowed_cidrs only when AllowedCIDRs is set, and an explicit null for
-// OpenToAnyAddress, which is how the API opens the database again.
+// OpenToAnyAddress, which is how the API clears the typed networks. The same goes for
+// allowed_cidr_lists with AllowedCIDRLists and ClearAllowedCIDRLists.
 func (r UpdateManagedDatabaseRequest) MarshalJSON() ([]byte, error) {
 	body := map[string]interface{}{}
 	if r.Name != nil {
@@ -254,6 +271,11 @@ func (r UpdateManagedDatabaseRequest) MarshalJSON() ([]byte, error) {
 		body["allowed_cidrs"] = r.AllowedCIDRs
 	} else if r.OpenToAnyAddress {
 		body["allowed_cidrs"] = nil
+	}
+	if len(r.AllowedCIDRLists) > 0 {
+		body["allowed_cidr_lists"] = r.AllowedCIDRLists
+	} else if r.ClearAllowedCIDRLists {
+		body["allowed_cidr_lists"] = nil
 	}
 	return json.Marshal(body)
 }

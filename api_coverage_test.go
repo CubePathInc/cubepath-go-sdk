@@ -147,6 +147,16 @@ func TestEndpointRoutes(t *testing.T) {
 		{"mdb update open to any", 200, `{}`, func(c *Client) error {
 			return c.ManagedDatabases.Update(ctx, "m1", &UpdateManagedDatabaseRequest{OpenToAnyAddress: true})
 		}, "PATCH", "/managed-databases/m1", "", map[string]interface{}{"allowed_cidrs": nil}},
+		{"mdb create allowed cidr lists", 201, `{"uuid":"m1"}`, func(c *Client) error {
+			_, err := c.ManagedDatabases.Create(ctx, &CreateManagedDatabaseRequest{ProjectID: 5, Name: "db", Engine: "clickhouse", Version: "25.8", PlanUUID: "p1", AllowedCIDRLists: []string{"l1", "l2"}})
+			return err
+		}, "POST", "/managed-databases/", "", map[string]interface{}{"project_id": 5.0, "name": "db", "engine": "clickhouse", "version": "25.8", "plan_uuid": "p1", "allowed_cidr_lists": []interface{}{"l1", "l2"}}},
+		{"mdb update allowed cidr lists", 200, `{}`, func(c *Client) error {
+			return c.ManagedDatabases.Update(ctx, "m1", &UpdateManagedDatabaseRequest{AllowedCIDRLists: []string{"l1"}, OpenToAnyAddress: true})
+		}, "PATCH", "/managed-databases/m1", "", map[string]interface{}{"allowed_cidr_lists": []interface{}{"l1"}, "allowed_cidrs": nil}},
+		{"mdb update clear cidr lists", 200, `{}`, func(c *Client) error {
+			return c.ManagedDatabases.Update(ctx, "m1", &UpdateManagedDatabaseRequest{AllowedCIDRs: []string{"203.0.113.0/24"}, ClearAllowedCIDRLists: true})
+		}, "PATCH", "/managed-databases/m1", "", map[string]interface{}{"allowed_cidrs": []interface{}{"203.0.113.0/24"}, "allowed_cidr_lists": nil}},
 		{"mdb scale confirm", 200, `{}`, func(c *Client) error {
 			one := 1
 			_, err := c.ManagedDatabases.Scale(ctx, "m1", &ScaleManagedDatabaseRequest{Replicas: &one, ConfirmDataRedundancyLoss: true})
