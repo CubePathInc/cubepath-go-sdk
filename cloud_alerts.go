@@ -98,7 +98,6 @@ const (
 	NotificationChannelEmail         = "email"
 	NotificationChannelPagerDuty     = "pagerduty"
 	NotificationChannelSquadcast     = "squadcast"
-	NotificationChannelBetterStack   = "betterstack"
 	NotificationChannelSignedWebhook = "signed_webhook"
 	NotificationChannelTeams         = "teams"
 	NotificationChannelTelegram      = "telegram"
@@ -254,7 +253,7 @@ type NotificationChannel struct {
 
 // CreateNotificationChannelRequest represents a request to create a notification channel.
 // Config holds one flat map of text settings and the API stores the secret ones encrypted:
-// "webhook_url" for Slack, Discord, Squadcast, Better Stack, Teams and signed webhooks,
+// "webhook_url" for Slack, Discord, Squadcast, Teams and signed webhooks,
 // "routing_key" (with "region" us or eu) for PagerDuty, "bot_token" and "chat_id" for Telegram,
 // and the optional "severity", "lang" and "auth_token". ListNotificationChannelTypes gives the
 // exact list for each type. Email needs no settings (the organization's email is used).

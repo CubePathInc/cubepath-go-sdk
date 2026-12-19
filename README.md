@@ -1047,8 +1047,8 @@ channel, err := client.CloudAlerts.CreateNotificationChannel(ctx, &cubepath.Crea
     Config: map[string]interface{}{"webhook_url": "https://hooks.slack.com/services/..."},
 })
 
-// Other types: NotificationChannelPagerDuty ("routing_key", "region"), Squadcast and
-// Better Stack ("webhook_url"), SignedWebhook ("webhook_url"; the response carries the
+// Other types: NotificationChannelPagerDuty ("routing_key", "region"), Squadcast
+// ("webhook_url"), SignedWebhook ("webhook_url"; the response carries the
 // signing secret once), Teams ("webhook_url") and Telegram ("bot_token", "chat_id").
 // The secret settings come back masked. The types and their settings:
 types, err := client.CloudAlerts.ListNotificationChannelTypes(ctx)
