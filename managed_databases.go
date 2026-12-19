@@ -201,7 +201,7 @@ type ManagedDatabaseBackupConfig struct {
 // engine). Topology defaults per engine. AllowedCIDRs limits the networks that can connect
 // (IPv4 or IPv6 CIDR; private, loopback, link-local and carrier-grade NAT ranges are
 // refused). AllowedCIDRLists adds the items of up to 10 of your Managed Lists of kind ip
-// (uuids). The effective set, typed networks plus list items, has at most 32 entries and is
+// (uuids). The effective set, typed networks plus list items, has at most 256 entries and is
 // never empty when either is given; leave both nil to leave the database open to any address.
 type CreateManagedDatabaseRequest struct {
 	ProjectID int                          `json:"project_id"`
