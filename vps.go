@@ -273,7 +273,7 @@ func (s *vpsService) Get(ctx context.Context, vpsID int) (*VPS, error) {
 			}
 		}
 	}
-	return nil, fmt.Errorf("VPS %d not found", vpsID)
+	return nil, s.client.notFound(fmt.Sprintf("VPS %d not found", vpsID))
 }
 
 func (s *vpsService) Destroy(ctx context.Context, vpsID int, releaseIPs bool) error {

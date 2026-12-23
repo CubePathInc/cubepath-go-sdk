@@ -36,6 +36,12 @@ func (e *APIError) IsNotFound() bool {
 	return e.StatusCode == http.StatusNotFound
 }
 
+// IsForbidden returns true if the error is a 403 Forbidden. With a token limited to projects, a 403 is also
+// what a route of the organization (floating IPs, alert channels, projects...) answers.
+func (e *APIError) IsForbidden() bool {
+	return e.StatusCode == http.StatusForbidden
+}
+
 // IsConflict returns true if the error is a 409 Conflict.
 func (e *APIError) IsConflict() bool {
 	return e.StatusCode == http.StatusConflict
@@ -61,6 +67,15 @@ func IsNotFound(err error) bool {
 	var apiErr *APIError
 	if errors.As(err, &apiErr) {
 		return apiErr.IsNotFound()
+	}
+	return false
+}
+
+// IsForbidden checks if an error is a CubePath API 403 Forbidden error.
+func IsForbidden(err error) bool {
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.IsForbidden()
 	}
 	return false
 }

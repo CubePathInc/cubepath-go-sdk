@@ -1218,6 +1218,22 @@ if errors.As(err, &apiErr) {
 
 A GraphQL error is an `*APIError` too: its `StatusCode` follows `extensions.code` (`NOT_FOUND` 404, `FORBIDDEN` 403, `UNAUTHENTICATED` 401, `BAD_USER_INPUT` and `QUERY_TOO_COMPLEX` 400, `RATE_LIMITED` 429 with `RetryAfter` (once the retries above are spent, or at once when the wait is over 30 seconds), `METRICS_UNAVAILABLE` 503 and `INTERNAL_ERROR` 500 (once the retries above are spent)), so the helpers above work, and `Code` and `Reason` hold the code and the `extensions.reason` (for example `BAD_USER_INPUT` and `range`).
 
+### Tokens limited to projects
+
+An API token can be limited to some projects of the organization (a project collaborator's token always is). With such a token:
+
+- `IsNotFound` also means "outside the projects of the token": a resource of another project gets the same 404 as one that does not exist. `VPS.Get` and `Projects.Get` look the resource up in `GET /projects/` and return a 404 `*APIError` when it is not there.
+- A route of the organization (floating IPs, alert channels, creating or deleting projects...) answers 403: use `cubepath.IsForbidden(err)`.
+- A call that creates a resource needs an explicit `ProjectID`. Without one the API does not pick a "default project": it answers 400 `project.id_required`.
+- `client.Limited()` is true once any answer carried the `X-CubePath-Limited: projects` header (success or error). It stays true for the life of the client, and it is false before the first answer.
+- `client.Account.Me(ctx)` (token scope `account:read`) returns `ProjectAccess`: `Mode` (`all` or `selected`), the `Projects` the token reaches (`ID`, `Name`, `Role`) and `TokenLimited`.
+
+```go
+if _, err := client.VPS.Get(ctx, id); cubepath.IsNotFound(err) && client.Limited() {
+    // not found, or outside the projects of this token: do not treat it as "already deleted"
+}
+```
+
 ## Related Projects
 
 | Project | Description |

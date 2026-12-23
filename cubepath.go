@@ -13,6 +13,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -23,7 +24,7 @@ const (
 	DefaultBaseURL = "https://api.cubepath.com"
 
 	// Version is the SDK version.
-	Version = "0.23.0"
+	Version = "0.24.0"
 
 	defaultUserAgent = "cubepath-sdk-go/" + Version
 
@@ -31,6 +32,9 @@ const (
 	// the caller sets, so the API can tell which clients still use which routes.
 	clientHeader = "X-CubePath-Client"
 	clientName   = "cubepath-go-sdk/" + Version
+
+	// limitedHeader is set by the API on every answer to a token limited to projects (any status).
+	limitedHeader = "X-CubePath-Limited"
 )
 
 // Client manages communication with the CubePath API.
@@ -48,10 +52,14 @@ type Client struct {
 	// Rate limiting
 	rateLimiter *rate.Limiter
 
+	// limited is set once any answer carried X-CubePath-Limited (see Limited); it never goes back.
+	limited atomic.Bool
+
 	// AI Gateway base URL (separate service)
 	aiGatewayBaseURL string
 
 	// Services
+	Account       AccountService
 	Projects      ProjectService
 	SSHKeys       SSHKeyService
 	VPS           VPSService
@@ -173,6 +181,7 @@ func NewClient(apiToken string, opts ...ClientOption) (*Client, error) {
 	}
 
 	// Initialize services
+	c.Account = &accountService{client: c}
 	c.Projects = &projectService{client: c}
 	c.SSHKeys = &sshKeyService{client: c}
 	c.VPS = &vpsService{client: c}
@@ -272,6 +281,31 @@ func (c *Client) newRequestWithURL(ctx context.Context, method, url string, body
 
 // maxRateLimitWait is the longest Retry-After (or backoff) a 429 is retried for. A longer
 // wait, such as a daily limit, is returned to the caller instead.
+// Limited reports whether the API has told this client that its token is limited to projects: any answer
+// (2xx, 4xx or 5xx) carried the X-CubePath-Limited header. It is false until a request has been answered, and
+// once true it stays true for the life of the client. With a limited token, a "not found" (404) also means
+// "outside the projects of the token", and a request that creates a resource needs an explicit project id
+// (without one the API answers 400 project.id_required).
+func (c *Client) Limited() bool {
+	return c.limited.Load()
+}
+
+// notFound is the 404 APIError of a lookup the SDK does by listing (the API has no route for it). With a token
+// limited to projects it says so: the resource may exist outside the projects of the token.
+func (c *Client) notFound(detail string) *APIError {
+	if c.Limited() {
+		detail += " (or it is outside the projects this API token is limited to)"
+	}
+	return &APIError{StatusCode: http.StatusNotFound, Message: http.StatusText(http.StatusNotFound), Detail: detail}
+}
+
+// noteLimited records the X-CubePath-Limited header of an answer.
+func (c *Client) noteLimited(resp *http.Response) {
+	if resp != nil && resp.Header.Get(limitedHeader) != "" {
+		c.limited.Store(true)
+	}
+}
+
 const maxRateLimitWait = 30 * time.Second
 
 // doRequest performs an HTTP request with retry logic.
@@ -310,6 +344,7 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body interf
 			lastErr = err
 			continue
 		}
+		c.noteLimited(resp)
 
 		nextWait = 0
 		if resp.StatusCode == http.StatusTooManyRequests {
@@ -458,6 +493,7 @@ func (c *Client) postOnce(ctx context.Context, path string, body, result interfa
 	if err != nil {
 		return err
 	}
+	c.noteLimited(resp)
 	defer resp.Body.Close()
 	return c.handleResponse(resp, result)
 }

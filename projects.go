@@ -68,7 +68,7 @@ func (s *projectService) Get(ctx context.Context, projectID int) (*ProjectRespon
 			return &projects[i], nil
 		}
 	}
-	return nil, fmt.Errorf("project %d not found", projectID)
+	return nil, s.client.notFound(fmt.Sprintf("project %d not found", projectID))
 }
 
 func (s *projectService) Delete(ctx context.Context, projectID int) error {
